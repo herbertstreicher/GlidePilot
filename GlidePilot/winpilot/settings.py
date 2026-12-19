@@ -23,7 +23,8 @@ def timer(minutes, choices, default):
 def read_key():
     try:
         item = win32cred.CredRead(TARGET, win32cred.CRED_TYPE_GENERIC)
-        return item['CredentialBlob'].decode('utf-16-le')
+        blob=item['CredentialBlob']
+        return blob if isinstance(blob,str) else blob.decode('utf-16-le')
     except (pywintypes.error, UnicodeError):
         return ''
 
@@ -37,5 +38,5 @@ def write_key(value):
                 raise
         return
     win32cred.CredWrite(dict(Type=win32cred.CRED_TYPE_GENERIC,TargetName=TARGET,
-                            UserName='OpenAI',CredentialBlob=value.encode('utf-16-le'),
+                            UserName='OpenAI',CredentialBlob=value,
                             Persist=win32cred.CRED_PERSIST_LOCAL_MACHINE), 0)
