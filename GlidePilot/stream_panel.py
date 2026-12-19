@@ -1,20 +1,37 @@
 """Stream, preferences, and live captions all share the Pilot main window."""
 import asyncio, os, queue, threading, tkinter as tk
-from live_api import Call, LiveError, DEFAULT_LIMIT, clock_text
-from live_desktop import DesktopSource, displays, refresh_audio
+from live_api import Call, LiveError, DEFAULT_LIMIT, clock_text, video_cost
+from live_desktop import DesktopSource, displays, refresh_audio, action_model, DEFAULT_ACTION_MODEL, VISUAL_ACTION_MODEL
 from display_map import DesktopMap
 from pilot_ui import (BG,PANEL,MUTED,MINT,LIGHT,LINE,WARN,INNER,PAD,WIDTH,HEIGHT,
                       Choice,Button,Wave,brand,font,label,rect,symbol)
 import diagnostics
+import host
+import custom_instructions as instructions
 import live_probe
 
-def timer_preference(value=None):
-    # Separate from the session, microphone and control switches.
-    from Foundation import NSUserDefaults
-    prefs = NSUserDefaults.alloc().initWithSuiteName_("local.glidepilot.preferences")
+TIME_OPTIONS = {5:'5 min', 10:'10 min', 20:'20 min', 0:'No time limit'}
+
+
+def timer_preference(value=None, *, prefs=None):
+    # Preserve the old switch for upgrades and for users returning to build 40.
+    if prefs is None and host.WINDOWS:
+        from winpilot.settings import timer
+        return timer(value,TIME_OPTIONS,DEFAULT_LIMIT//60)
+    if prefs is None:
+        from Foundation import NSUserDefaults
+        prefs = NSUserDefaults.alloc().initWithSuiteName_("local.glidepilot.preferences")
+    key = "SessionLimitMinutes"
     if value is not None:
-        prefs.setBool_forKey_(value, "UnlimitedLiveTime")
-    return bool(prefs.boolForKey_("UnlimitedLiveTime"))
+        if type(value) is not int or value not in TIME_OPTIONS:
+            raise ValueError('Unsupported session length')
+        prefs.setInteger_forKey_(value,key)
+        prefs.setBool_forKey_(value==0,"UnlimitedLiveTime")
+        return value
+    if prefs.boolForKey_("UnlimitedLiveTime"):
+        return 0
+    minutes = prefs.integerForKey_(key)
+    return minutes if minutes and minutes in TIME_OPTIONS else DEFAULT_LIMIT//60
 
 
 class StreamPanel:
@@ -25,7 +42,7 @@ class StreamPanel:
         self.local=False
         self.events=queue.SimpleQueue()
         self.actions=tk.BooleanVar(value=False)
-        self.unlimited=tk.BooleanVar(value=timer_preference())
+        self.minutes=tk.IntVar(value=timer_preference())
         self.elapsed=False
         self.notice=''
         self.problem=False
@@ -65,15 +82,17 @@ class StreamPanel:
         self.screen_label=self.display.create_text(45,24,text='All displays',font=font(14),anchor='w',fill=LIGHT)
         self.display.create_text(INNER-22,24,text='Automatic',font=font(12),anchor='e',fill=MINT)
         self.display.place(x=2,y=52)
-        self.tools=Button(devices,'Control my Mac',self.toggle_actions,INNER-4,47,icon='pointer',tail='switch',bg=PANEL)
+        self.tools=Button(devices,host.CONTROL,self.toggle_actions,INNER-4,47,icon='pointer',tail='switch',bg=PANEL)
         self.tools.place(x=2,y=103)
         self.start_btn=Button(self.home,'Start sharing',lambda:self.start(False),height=48,style='start',icon='play')
         self.start_btn.place(x=PAD,y=392)
-        self.privacy=label(self.home,'OpenAI gets screens, speech and file results.',12,MUTED,align='center')
+        self.privacy=label(self.home,'OpenAI gets screens, speech, file results and prefs.',12,MUTED,align='center')
         self.privacy.place(x=PAD,y=452,width=INNER)
         self.billing=label(self.home,'',12,MUTED,align='center')
         self.billing.place(x=PAD,y=471,width=INNER)
+        self.editor=tk.Frame(self.frame,bg=BG)
         self.settings_page()
+        self.editor_page()
         self.live_page()
         self.shortcuts=[]
         # Real menu items are reachable by system Voice Control, VoiceOver and
@@ -82,33 +101,69 @@ class StreamPanel:
         self.menu=tk.Menu(root,tearoff=False)
         self.session_menu=tk.Menu(self.menu,tearoff=False)
         self.menu.add_cascade(label='Session',menu=self.session_menu)
-        self.session_menu.add_command(label='Start Sharing',command=self.start_sharing,accelerator='Command-Shift-Return')
+        self.session_menu.add_command(label='Start Sharing',command=self.start_sharing,accelerator=host.shortcut('Command-Shift-Return'))
         self.session_menu.add_command(label='End and Mute',command=self.end,accelerator='Escape',state='disabled')
         self.session_menu.add_separator()
-        self.session_menu.add_command(label='Toggle Mac Control',command=self.toggle_actions,accelerator='Command-Shift-A')
-        self.session_menu.add_checkbutton(label='No time limit', variable=self.unlimited, command=self.save_time_limit)
-        self.session_menu.add_command(label='Settings',command=self.preferences,accelerator='Command-,')
+        self.session_menu.add_command(label='Toggle Desktop Control',command=self.toggle_actions,accelerator=host.shortcut('Command-Shift-A'))
+        self.time_menu=tk.Menu(self.session_menu,tearoff=False)
+        for minutes,name in TIME_OPTIONS.items():
+            self.time_menu.add_radiobutton(label=name,variable=self.minutes,value=minutes,
+                                           command=lambda m=minutes:self.set_limit(m))
+        self.session_menu.add_cascade(label='Session length',menu=self.time_menu)
+        self.session_menu.add_command(label='Settings',command=self.preferences,accelerator=host.shortcut('Command-,'))
         self.session_menu.add_separator()
         self.session_menu.add_command(label='Start Local Navigation',command=lambda:self.start(False,local=True))
+        # Never silently make a more expensive model the default on next launch.
+        self.backend=tk.StringVar(value=action_model())
+        self.model_menu=tk.Menu(self.session_menu,tearoff=False)
+        choices={DEFAULT_ACTION_MODEL:'GPT-6 Luna · lower cost',VISUAL_ACTION_MODEL:'GPT-6.1 Terra · higher token cost'}
+        if self.backend.get() not in choices:choices[self.backend.get()]=self.backend.get()
+        for model,name in choices.items():
+            self.model_menu.add_radiobutton(label=name,value=model,variable=self.backend,command=self.show_time_limit)
+        self.session_menu.add_cascade(label='Live action model',menu=self.model_menu)
+        self.session_menu.add_command(label='Custom instructions',command=self.edit_preferences)
         self.session_menu.add_command(label='All displays included',state='disabled')
+        self.show_time_limit()
         root.configure(menu=self.menu)
-        seq='<Command-Shift-Return>'
+        seq=host.shortcut('<Command-Shift-Return>')
         self.shortcuts.append((seq,root.bind(seq,lambda e:self.start_sharing() or 'break',add='+')))
         for key,cmd in [('M',self.ask_mic),('A',self.toggle_actions),('comma',self.preferences)]:
             for seq in (['<Command-comma>'] if key=='comma' else [f'<Command-Shift-{key}>',f'<Command-Shift-{key.lower()}>']):
+                seq=host.shortcut(seq)
                 code=root.bind(seq,lambda e,fn=cmd:fn() or 'break',add='+')
                 self.shortcuts.append((seq,code))
         self.devices()
-        self.key_note.configure(text='Key loaded for this session.' if self.key.get() else 'Open GlidePilot Start to load your saved key.')
+        if host.WINDOWS:
+            from winpilot.settings import read_key
+            if not self.key.get():
+                self.key.insert(0,read_key())
+            self.save_key_btn=Button(self.settings,'Save key',self.store_key,94,35,style='secondary')
+            self.save_key_btn.place(x=PAD+256,y=85)
+            self.key.place_configure(width=246)
+            self.key_note.configure(text='Key loaded. Clear and save to forget.' if self.key.get() else 'Save key uses Windows Credential Manager.')
+        else: self.key_note.configure(text='Key loaded for this session.' if self.key.get() else 'Open GlidePilot Start to load your saved key.')
         self.switch(self.home)
         self.timer=root.after(80,self.poll)
+
+    def store_key(self):
+        from winpilot.settings import write_key
+        try:
+            write_key(self.key.get().strip())
+        except Exception:
+            self.key_note.configure(text='Windows could not update the saved key.',fg=WARN)
+        else:
+            self.key_note.configure(text='Saved in Windows Credential Manager.' if self.key.get().strip() else 'Removed the saved key.',fg=MINT)
 
     def header(self,page,live=False):
         brand(page).place(x=PAD-2,y=19)
         label(page,'GlidePilot',18,LIGHT,True).place(x=PAD+37,y=23)
         if live:
-            self.clock=label(page,'Connecting…',13,MUTED,align='center')
-            self.clock.place(x=WIDTH-183,y=26,width=159)
+            self.clock=label(page,'Connecting…',12,MUTED)
+            self.clock.configure(anchor='e')
+            self.clock.place(x=158,y=26,width=142)
+            self.cost=label(page,'',12,MINT,True)
+            self.cost.configure(anchor='e')
+            self.cost.place(x=303,y=26,width=WIDTH-PAD-303)
         else:
             self.gear=Button(page,'Settings',self.preferences,36,36,icon='gear',style='icon')
             self.gear.place(x=WIDTH-PAD-36,y=17)
@@ -118,7 +173,7 @@ class StreamPanel:
         self.back=Button(p,'Back',lambda:self.switch(self.home),34,34,icon='back',style='icon')
         self.back.place(x=PAD,y=18)
         label(p,'Settings',19,LIGHT,True).place(x=PAD+48,y=22)
-        label(p,'0.11.3',12,MUTED).place(x=WIDTH-PAD-44,y=28)
+        label(p,'0.11.3 · 44',12,MUTED).place(x=WIDTH-PAD-67,y=28)
         label(p,'OpenAI API key',13,LIGHT,True).place(x=PAD,y=64)
         self.key=tk.Entry(p,show='•',font=font(14),relief='flat',bg=PANEL,fg=LIGHT,insertbackground=MINT,
                           highlightthickness=1,highlightbackground=LINE,highlightcolor=MINT)
@@ -132,29 +187,110 @@ class StreamPanel:
         self.refresh=Button(p,'Refresh devices',lambda:self.devices(refresh=True),174,39,style='secondary')
         self.refresh.place(x=PAD+176,y=150)
         label(p,'Paid test · Generated media only · Up to 27 seconds',12,MUTED,wraplength=INNER).place(x=PAD,y=196,width=INNER)
-        self.no_limit=Button(p,'No time limit',self.toggle_time_limit,tail='switch')
-        self.no_limit.place(x=PAD,y=235)
+        label(p,'Session length',13,LIGHT,True).place(x=PAD,y=219)
+        self.limits={}
+        x=PAD
+        for (minutes,name),width in zip(TIME_OPTIONS.items(),(66,74,74,118)):
+            button=Button(p,name,lambda m=minutes:self.set_limit(m),width,34,style='secondary')
+            button.place(x=x,y=241)
+            self.limits[minutes]=button
+            x+=width+6
         self.time_note=label(p,'',12,MUTED)
         self.time_note.place(x=PAD,y=280,width=INNER)
-        self.show_time_limit()
+        self.personalize=Button(p,'Custom instructions',self.edit_preferences,tail='next')
+        self.personalize.place(x=PAD,y=302)
         self.permission=Button(p,'Allow microphone',self.ask_mic,icon='mic',tail='next')
-        self.permission.place(x=PAD,y=305)
+        self.permission.place(x=PAD,y=348)
         self.logs=Button(p,'Show logs',self.show_logs,icon='logs',tail='next')
-        self.logs.place(x=PAD,y=351)
+        self.logs.place(x=PAD,y=394)
         self.logstate=label(p,'Local logs exclude audio, images and captions.',12,MUTED,wraplength=INNER)
-        self.logstate.place(x=PAD,y=395,width=INNER,height=32)
+        self.logstate.place(x=PAD,y=436,width=INNER,height=20)
         self.advanced=Button(p,'ChatGPT and local voice',self.previous,tail='next')
-        self.advanced.place(x=PAD,y=427)
-        label(p,'Use individual screenshots instead of streaming.',12,MUTED).place(x=PAD,y=473)
+        self.advanced.place(x=PAD,y=457)
+
+    def editor_page(self):
+        p=self.editor
+        label(p,'Custom instructions',20,LIGHT,True).place(x=PAD,y=22)
+        label(p,'Tell GlidePilot who you mean by a nickname or which apps you prefer.',
+              14,MUTED,wraplength=INNER).place(x=PAD,y=61,width=INNER,height=46)
+        box=tk.Frame(p,bg=PANEL)
+        box.place(x=PAD,y=119,width=INNER,height=236)
+        field=self.instructions=tk.Text(box,font=font(15),wrap='word',undo=True,relief='flat',
+            bg=PANEL,fg=LIGHT,insertbackground=MINT,padx=12,pady=10,spacing2=3,
+            highlightthickness=1,highlightbackground=LINE,highlightcolor=MINT,takefocus=True)
+        scroll=tk.Scrollbar(box,command=field.yview,takefocus=False)
+        field.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right',fill='y')
+        field.pack(fill='both',expand=True)
+        field.bind('<<Modified>>',self.update_count)
+        self.count=label(p,'',12,MUTED)
+        self.count.place(x=PAD,y=362,width=INNER)
+        label(p,'Saved locally. Shared with OpenAI every Live session. Leave out passwords and API keys.',
+              12,MUTED,wraplength=INNER).place(x=PAD,y=387,width=INNER,height=38)
+        self.save_button=Button(p,'Save',self.save_preferences,174,44,style='start')
+        self.save_button.place(x=PAD+176,y=437)
+        self.cancel_button=Button(p,'Cancel',self.cancel_preferences,166,44,style='secondary')
+        self.cancel_button.place(x=PAD,y=437)
+        field.bind('<Tab>',lambda e:self.save_button.focus_set() or 'break')
+        field.bind('<Shift-Tab>',lambda e:self.cancel_button.focus_set() or 'break')
+        for widget in (field,self.cancel_button,self.save_button):
+            widget.bind(host.shortcut('<Command-s>'),lambda e:self.save_preferences() or 'break')
+
+    def update_count(self,event=None):
+        field=self.instructions
+        if event and not field.edit_modified():return
+        field.edit_modified(False)
+        n=len(field.get('1.0','end-1c'))
+        self.count.configure(text=f'{n:,} / {instructions.MAX_CHARS:,} characters',
+                             fg=WARN if n>instructions.MAX_CHARS else MUTED)
+
+    def edit_preferences(self):
+        if self.stop or self.page is self.editor:return
+        try:
+            text=instructions.load()
+        except (OSError,ValueError):
+            self.switch(self.home)
+            self.notice_text('Could not read your custom instructions on this computer.',True)
+            return
+        self.switch(self.editor)
+        self.instructions.insert('1.0',text)
+        self.instructions.edit_reset()
+        self.update_count()
+        self.instructions.focus_set()
+
+    def cancel_preferences(self):
+        self.instructions.delete('1.0','end')
+        self.instructions.edit_reset()
+        self.switch(self.settings)
+        self.personalize.focus_set()
+
+    def save_preferences(self):
+        if self.page is not self.editor:return
+        text=self.instructions.get('1.0','end-1c')
+        try:
+            instructions.save(text)
+        except ValueError:
+            self.count.configure(text=f'Use up to {instructions.MAX_CHARS:,} valid characters.',fg=WARN)
+            return
+        except OSError:
+            self.count.configure(text='Could not save on this computer. Try again.',fg=WARN)
+            return
+        self.cancel_preferences()
+        self.notice_text('Custom instructions saved.' if text.strip() else 'Custom instructions cleared.')
+        self.personalize.effect(text='Custom instructions  ·  Saved' if text.strip() else 'Custom instructions')
+
+
     def live_page(self):
         p=self.live
         self.state=label(p,'Connecting…',19,LIGHT,True,wraplength=INNER)
-        self.state.place(x=PAD,y=72,width=INNER,height=47)
+        self.state.place(x=PAD,y=69,width=INNER,height=43)
         self.level=tk.Canvas(p,width=100,height=38,bg=BG,highlightthickness=0,bd=0)
         self.meter=[self.level.create_line(x,18,x,20,width=3,fill=MINT,capstyle='round') for x in range(5,99,6)]
         self.levels=[0.0]*len(self.meter)
         self.details=label(p,'',12,MUTED)
-        self.details.place(x=PAD,y=121,width=INNER)
+        self.details.place(x=PAD,y=114,width=INNER)
+        self.fees=label(p,'',11,MUTED)
+        self.fees.place(x=PAD,y=133,width=INNER)
         label(p,'YOU',11,MUTED,True).place(x=PAD,y=160)
         self.heard=label(p,'',14,LIGHT,wraplength=INNER)
         self.heard.configure(anchor='nw')
@@ -175,16 +311,17 @@ class StreamPanel:
         page.focus_set()
         self.session_menu.entryconfigure(0,state='normal' if page is self.home and self.stop is None else 'disabled')
         self.session_menu.entryconfigure(1,state='normal' if self.stop is not None else 'disabled')
-        for idx in (3,4,5,7):
-            self.session_menu.entryconfigure(idx,state='disabled' if self.stop is not None else 'normal')
+        for idx in (3,4,5,7,8,9):
+            self.session_menu.entryconfigure(idx,state='disabled' if self.stop is not None or page is self.editor else 'normal')
         if page is self.home: self.hint()
         if page is self.settings:
-            self.permission.effect(text='Microphone access enabled' if not self.permission_needed() else 'Allow microphone')
+            self.permission.effect(text='Microphone privacy settings' if host.WINDOWS else 'Microphone access enabled' if not self.permission_needed() else 'Allow microphone')
     def start_sharing(self):
         if self.stop is None and self.page is self.home:
             self.start(False)
 
     def preferences(self):
+        if self.page is self.editor:return
         if not self.stop: self.switch(self.settings if self.page is self.home else self.home)
     def previous(self):
         if self.stop: return
@@ -194,13 +331,14 @@ class StreamPanel:
             self.p.full_geometry='1100x750'
     def escape(self):
         if self.stop: self.end()
+        elif self.page is self.editor: self.cancel_preferences()
         elif self.page is self.settings: self.switch(self.home)
     def hint(self):
         if self.stop: return
         self.tools.effect(on=self.actions.get())
         if self.actions.get():
             hint='Nearby speech can control apps without prompts.'
-        else: hint='Ask about your screen. Mac control is off.'
+        else: hint='Ask about your screen. Desktop control is off.'
         if not self.key.get().strip(): hint='Add your API key in Settings to get started.'
         if self.mic.current()<0 or not self.screens: hint='No input available. Refresh devices in Settings.'
         self.stats.configure(text=self.notice or hint,fg=WARN if self.problem else MUTED)
@@ -208,19 +346,20 @@ class StreamPanel:
         self.notice,self.problem=value,warning
         self.hint()
     def show_time_limit(self):
-        enabled=self.unlimited.get()
-        self.no_limit.effect(on=enabled)
-        self.time_note.configure(text='API charges continue while sharing.' if enabled else 'Sharing stops automatically after 5 minutes.', fg=WARN if enabled else MUTED)
-        self.billing.configure(text='API billing  ·  No time limit' if enabled else 'API billing  ·  5 min limit', fg=WARN if enabled else MUTED)
+        minutes=self.minutes.get()
+        for value,button in self.limits.items():
+            button.effect(style='start' if value==minutes else 'secondary')
+        rate=video_cost(60)+'/min'
+        estimate=video_cost(minutes*60) if minutes else rate
+        self.time_note.configure(text=f'Live video ≈ {estimate} · Model and tools extra',fg=MUTED if minutes else WARN)
+        model='Terra' if self.backend.get()==VISUAL_ACTION_MODEL else 'model'
+        self.billing.configure(text=f'{TIME_OPTIONS[minutes]} · {rate} + {model} and tools',fg=MUTED if minutes else WARN)
 
-    def save_time_limit(self):
-        timer_preference(self.unlimited.get())
+    def set_limit(self,minutes):
+        if self.stop is not None:return
+        timer_preference(minutes)
+        self.minutes.set(minutes)
         self.show_time_limit()
-
-    def toggle_time_limit(self):
-        if self.stop is None:
-            self.unlimited.set(not self.unlimited.get())
-            self.save_time_limit()
 
     def toggle_actions(self):
         if self.stop is None:
@@ -242,7 +381,7 @@ class StreamPanel:
             selected=self.inputs[self.mic.current()][1] if self.mic.current()>=0 else None
             if refresh: refresh_audio(sd)
             self.refresh_screens()
-            self.inputs=[(i,d['name']) for i,d in enumerate(sd.query_devices()) if d['max_input_channels']>0]
+            self.inputs=[(i,host.microphone_name(d)) for i,d in enumerate(sd.query_devices()) if d['max_input_channels']>0]
             labels=[v for _,v in self.inputs]
             index=(labels.index(selected) if labels.count(selected)==1 else -1) if selected else next(
                 (n for n,(i,_) in enumerate(self.inputs) if i==sd.default.device[0]),0)
@@ -264,18 +403,24 @@ class StreamPanel:
             self.level.place_forget()
             self.levels=[0.0]*len(self.meter)
             self.clock.configure(text='Connecting…')
-            self.elapsed=not self.testing and self.unlimited.get()
+            self.session_limit=27 if self.testing else (self.minutes.get()*60 or None)
+            self.elapsed=self.session_limit is None
+            self.cost.configure(text='$0.00' if self.local else '≈$0.00')
             mode='Live control' if self.actions.get() else 'View only'
-            self.details.configure(text='Generated media only' if self.testing else mode+(' · No time limit · API billing' if self.elapsed else ' · 5 min limit'))
-            if self.local:
-                self.details.configure(text='On-device only · No API billing')
+            if self.local: mode='On-device only'
+            detail=('Generated media only' if self.testing else mode+' · '+TIME_OPTIONS[self.minutes.get()])
+            if not self.local and not self.testing and self.actions.get():
+                if self.backend.get()==VISUAL_ACTION_MODEL:detail+=' · Terra'
+                elif self.backend.get()==DEFAULT_ACTION_MODEL:detail+=' · Luna'
+            self.details.configure(text=detail)
+            self.fees.configure(text='No API charges' if self.local else 'Est. video cost · Model and tool charges extra')
             self.stop_btn.effect(text='End test' if self.testing else 'End & mute')
             self.switch(self.live)
         else:
             self.switch(self.home)
             text=' '.join(self.summary.split())
             if not self.testing and not self.warning:
-                text='Sharing ended. Microphone muted.'
+                text='Microphone muted.' if self.local else 'Muted · Video '+self.cost['text']+' + model and tools'
             if len(text)>78: text=text[:75]+'…'
             self.notice_text(text or ('Test ended' if self.testing else 'Sharing ended'),self.warning)
 
@@ -284,6 +429,9 @@ class StreamPanel:
         directory=diagnostics.DIRECTORY
         try:
             if not directory.is_dir() or directory.is_symlink(): raise OSError
+            if host.WINDOWS:
+                os.startfile(directory)
+                return
             args=['-R',str(self.log.path)] if isinstance(self.log,diagnostics.Journal) and self.log.path.exists() else [str(directory)]
             subprocess.Popen(['/usr/bin/open',*args],env={'PATH':'/usr/bin:/bin'})
         except OSError as exc:
@@ -291,10 +439,14 @@ class StreamPanel:
             self.logstate.configure(text='Cannot open local logs',fg='#ffcf83')
 
     def permission_needed(self):
+        if host.WINDOWS:return False
         from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
         return AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)!=3
 
     def ask_mic(self):
+        if host.WINDOWS:
+            if not self.stop:os.startfile('ms-settings:privacy-microphone')
+            return
         if self.stop: return
         from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
         if AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)==0:
@@ -305,9 +457,10 @@ class StreamPanel:
 
     def start(self,test,*,local=False):
         if self.stop: return
+        if self.page is self.editor:return
         if local and (test or not self.actions.get()):
             self.switch(self.home)
-            self.notice_text('Enable Control my Mac for local navigation.',True)
+            self.notice_text(f'Enable {host.CONTROL} for local navigation.',True)
             return
         self.local=local
         key='' if local else self.key.get().strip()
@@ -322,6 +475,13 @@ class StreamPanel:
             self.key_note.configure(text='Enter your OpenAI project API key.',fg=WARN)
             self.key.focus_set()
             return
+        try:
+            preferences='' if test or local else instructions.load()
+        except (OSError,ValueError):
+            reject('preferences')
+            self.switch(self.home)
+            self.notice_text('Could not read custom instructions. Sharing is off.',True)
+            return
         self.testing=test
         actions=self.actions.get()
         if not test:
@@ -330,18 +490,26 @@ class StreamPanel:
                 reject('no_device')
                 self.notice_text('Check your microphone and displays.',True)
                 return
-            import Quartz as q
-            from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
-            if not q.CGPreflightScreenCaptureAccess():
+            if not host.WINDOWS:
+                import Quartz as q
+                from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
+                if not q.CGPreflightScreenCaptureAccess():
+                    reject('display')
+                    self.notice_text('Grant Screen Recording, then quit and reopen this build.',True)
+                    q.CGRequestScreenCaptureAccess()
+                    return
+                status=AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)
+                if status!=3:
+                    reject('microphone')
+                    self.notice_text('Allow microphone access, then start sharing again.',True)
+                    if status==0: self.ask_mic()
+                    return
+        if host.WINDOWS and not (test or local):
+            from winpilot.native import protect_window
+            try:protect_window(self.win)
+            except LiveError as exc:
                 reject('display')
-                self.notice_text('Grant Screen Recording, then quit and reopen this build.',True)
-                q.CGRequestScreenCaptureAccess()
-                return
-            status=AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)
-            if status!=3:
-                reject('microphone')
-                self.notice_text('Allow microphone access, then start sharing again.',True)
-                if status==0: self.ask_mic()
+                self.notice_text(str(exc),True)
                 return
         self.stop=threading.Event()
         self.lock(True)
@@ -352,18 +520,20 @@ class StreamPanel:
             try:
                 driver=self.p.mac_driver()
                 if local and not driver.input_allowed():
-                    raise LiveError('Local navigation needs Mac control permission.')
+                    raise LiveError('Local navigation needs desktop control permission.')
                 did=DesktopMap(driver.displays())
                 mic=self.inputs[self.mic.current()]
                 log('devices.selected',displays=len(did.layout),mic_index=int(mic[0]))
                 self.source=DesktopSource(driver,did,mic,actions,report,self.stop)
+                self.source.action_model=self.backend.get()
+                self.source.custom_instructions=preferences
             except Exception as exc:
                 log('driver.error',exc=exc)
                 log('log.end',state='failed')
-                report('error','Mac control unavailable. Check permissions.')
+                report('error','Desktop control unavailable. Check permissions.')
                 report('done',None)
                 return
-        limit=None if self.elapsed else DEFAULT_LIMIT
+        limit=self.session_limit
         def worker():
             try:
                 if test:
@@ -409,9 +579,13 @@ class StreamPanel:
                 self.state.configure(text=title)
                 if title in ('Listening','Working','Local navigation'): self.level.place(x=WIDTH-PAD-100,y=77)
                 else: self.level.place_forget()
+            if k=='model_fallback':
+                self.details.configure(text=self.details['text'].replace(' · Terra','')+' · Luna')
             if k=='stats':
-                _,seconds=v
+                counts,seconds=v
                 self.clock.configure(text=clock_text(seconds,self.elapsed))
+                if not self.local:
+                    self.cost.configure(text='≈'+video_cost(counts.get('video_seconds',0)))
             if k=='input': self.heard.configure(text=v.strip()[-106:])
             if k=='output': self.answer.configure(text=v.strip()[-145:])
             if k=='progress':

@@ -1,10 +1,16 @@
-# GlidePilot 0.11.3 for macOS
+# GlidePilot 0.11.3 build 44 for macOS
 
 > [Download the Mac app or run from source](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
+## Custom instructions
+
+While muted, open **Settings → Custom instructions** or **Session → Custom instructions**. Use plain language, such as “Use my calendar app for reminders.” Choose **Save** or press ⌘S. Save an empty field to remove the instructions. Escape cancels edits.
+
+GlidePilot stores up to 3,000 characters in a plain text file readable by your macOS account at `~/Library/Application Support/GlidePilot/custom-instructions.txt`. Keep secrets out of it. Each new Live session sends the full text to OpenAI, including in view-only mode. With Mac control enabled, the action model receives it too. These preferences help interpret requests. You can override them by speaking. The app excludes the text from diagnostic logs, Test API and Local Navigation.
+
 ## Local navigation
 
-In this checkout, enable **Control my Mac** and choose **Session → Start Local Navigation**. Wait for the local navigation status. This opens the selected microphone, checks display access and requires full Mac control permission. Local Navigation processes speech and screen images on the Mac without a Live session, API key or API charge. Anyone nearby can issue commands. The five-minute default and **No time limit** setting apply.
+In this checkout, enable **Control my Mac** and choose **Session → Start Local Navigation**. Wait for the local navigation status. This opens the selected microphone, checks display access and requires full Mac control permission. Local Navigation processes speech and screen images on the Mac without a Live session, API key or API charge. Anyone nearby can issue commands. The session length setting applies. The local timer shows $0.00.
 
 Use one complete phrase at a time. Keep the intended window in front while speaking. If GlidePilot itself has focus, start by naming an app.
 
@@ -28,6 +34,24 @@ Open **GlidePilot Start.app** to load the saved key. It starts muted. Choose you
 
 During a paid session GPT-Live-1.2 receives the microphone and video of every active display, including private material that is visible on those screens. Its delegated OpenAI action model receives screen images and window geometry. Nearby speech can trigger actions in any app without a local confirmation prompt. Spoken output stays off. **Settings → Test API** uses synthetic media and simulated controls. It still makes a paid call.
 
+### Live action model
+
+**Session → Live action model** lets you compare GPT-6 Luna (default) with GPT-6.1 Terra for visual tasks. Terra costs more per token. The selection lasts until the app closes. Both use low reasoning effort, with no request for priority billing. View-only mode has no desktop action model. Project availability varies. The voice model remains GPT-Live-1.2. [Compare current API rates](https://developers.openai.com/api/docs/pricing).
+
+The model may group up to six known keystrokes, optional text and a verified Return into one `mac_keyboard` call. GlidePilot rechecks the same window and permissions before each input, requires a nonsecure editable field for grouped typing, and withholds the final Return if the field does not match. Partial inputs may already have been delivered. The model receives the resulting view to decide what to do next. No local script interprets a caption as authorization for a Live action.
+
+### First pointer action and missing fields in build 43
+
+For an initial Screen click, GlidePilot can compare the proposed target in two recent video frames with a fresh local capture before normal pointer checks. The frames remain in memory and are released when the session ends. This shortcut requires a stable owner, window geometry and target patch. It cannot establish which exact frame the model saw. A mismatch requires a new observation. It does not grant keyboard focus.
+
+If an active app exposes no editable field, GlidePilot may request its accessibility tree using [the macOS accessibility attribute documented by Electron](https://www.electronjs.org/docs/latest/tutorial/accessibility). A supported app may keep accessibility enabled until it closes. This does not grant new macOS permissions. A missing, protected or misfocused field still prevents grouped typing. The app does not automatically resubmit an unverified message.
+
+### Ordered actions in build 42
+
+The Live action model can send up to eight actions in one ordered `mac_control` request, including window focus, visible clicks across displays and keyboard entry. GlidePilot validates the whole list, runs it locally, checks cancellation and targets between steps and returns one result view. Coordinates stay tied to the image the model saw. A click followed by grouped typing must focus an editable field at the click location. When a check fails, earlier effects may remain. A fresh model decision is still required for an unseen target or an uncertain outcome.
+
+Local logs include step categories and timing without key contents or field values. Look for `sequence.step`, `keyboard.sequence`, `input.sent` and `navigation.gap` to distinguish local actions from time spent waiting between requests.
+
 ### Faster Live navigation
 
 The Live model still authorizes actions through structured calls. Captions cannot directly issue input. The action model can use `navigate` for one to four explicit steps such as `page down,page down` in a single front window. It can also use `scroll_run` for up to 12 repetitions at a checked location. Each scroll remains limited to six lines in either direction. The three pace settings add 120, 280 or 550 ms between steps. Focus, display, target, permissions, remaining time and cancellation are checked during the sequence. Partial effects are possible. A blocked step ends the sequence. The model gets the final view and must check the result before claiming success.
@@ -38,7 +62,9 @@ After a verified window focus or app activation, GlidePilot can send the focused
 
 ### Session duration
 
-Live sharing stops after five minutes by default. While muted, select **Settings → No time limit** or use the **Session** menu. The preference is saved on this Mac. The clock shows elapsed time when the timer is off. Turn the switch off to restore the countdown. The paid API test keeps its short limit. Sharing still ends on a local stop, disconnect or service limit. GlidePilot will not automatically reconnect. Billing continues while sharing.
+While muted, choose **Settings → Session length** or **Session → Session length**. Options are 5 minutes (default), 10 minutes, 20 minutes and No time limit. The choice is remembered, including a previous unlimited selection. The countdown starts when Live reports that the session has started. An unlimited session shows elapsed time. **End & mute** stops locally. A disconnect or service limit can still end the session. Paid API tests keep their separate 25- or 27-second limits.
+
+The dollar amount next to the timer estimates active video time at [$0.07 per minute including audio](https://developers.openai.com/api/docs/pricing#live-session-duration), prorated per whole second and rounded to US cents for display. Five, ten and twenty full minutes correspond to $0.35, $0.70 and $1.40. Both displays use a single video stream. The estimate excludes backend model, tool and account-specific charges. Check your API usage for billed totals.
 
 ### Bluetooth microphones
 

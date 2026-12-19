@@ -25,9 +25,11 @@ PROPS={
     'y':{'type':'integer','description':'Vertical position from selected image top 0 to bottom 1000. Also used for magnify and move_window. Zero when unused.'},
     'delta':{'type':'integer','description':'Scroll or scroll_run lines per step from -6 down to +6 up. Otherwise 0.'},
 }
+STEP_SCHEMA={'type':'object','properties':PROPS,'required':list(PROPS),'additionalProperties':False}
 MAC_TOOL={'name':'mac_control','type':'function','strict':True,
-          'description':'Observe and operate the Mac. Use finish_task only after confirming the goal, task_blocked only for a real blocker, stop_task on a stop request, end_sharing to disconnect and mute. Use Frontmost for these. One action per call. navigate runs bounded navigation in the front window. scroll_run repeats up to 12 times at a visible front window point.',
-          'parameters':{'type':'object','properties':PROPS,'required':list(PROPS),'additionalProperties':False}}
+          'description':'Observe and operate the Mac. Use finish_task only after confirming the goal, task_blocked only for a real blocker, stop_task on a stop request, end_sharing to disconnect and mute. Use Frontmost for these. Send 1–8 ordered actions per call. Combine known steps, such as focus_window, click, key, type, key. Return one image at the end. Stop and finish actions must stand alone. navigate runs bounded navigation in the front window. scroll_run repeats up to 12 times at a visible front window point.',
+          'parameters':{'type':'object','properties':{'actions':{'type':'array','items':STEP_SCHEMA}},
+                        'required':['actions'],'additionalProperties':False}}
 
 def key_name(text):
     text=text.strip().lower().replace('⌘','cmd+').replace('⇧','shift+').replace('⌥','option+').replace('⌃','ctrl+')
@@ -159,6 +161,8 @@ def snapshot(driver,did,expected,log=None):
 
 def ax_context(d,pid,point):
     """Read labels and roles only. No field values, clipboard or document content."""
+    if getattr(d,'platform',None)=='windows':
+        return d.control_context(pid,point)
     ax=d.ax
     if point:
         err,obj=ax.AXUIElementCopyElementAtPosition(ax.AXUIElementCreateSystemWide(),*point,None)
@@ -183,6 +187,9 @@ class Controls:
         self.files=FileService(source)
 
     def run(self,args,cancel,deadline):
+        return self.run_step(args,cancel,deadline,lambda:True)
+
+    def run_step(self,args,cancel,deadline,guard,*,keyboard_anchor=None):
         s=self.s
         d=s.driver
         if isinstance(args,dict) and str(args.get('kind','')).startswith('file_'):
@@ -190,12 +197,21 @@ class Controls:
         if isinstance(args,dict) and args.get('kind')=='drag':
             from drag_control import perform_drag
             return perform_drag(self,args,cancel,deadline,same_patch,matches)
+        def valid():
+            return (s.actions and not s.closed and not cancel.is_set() and not s.stop.is_set()
+                    and time.monotonic()<deadline and (not isinstance(s.did,DesktopMap)
+                    or stable(s.did,d.displays())) and guard())
+        if isinstance(args,dict) and args.get('kind')=='sequence':
+            import action_sequence
+            return action_sequence.run(self,args,cancel,deadline,valid)
+        if isinstance(args,dict) and args.get('kind')=='keyboard':
+            import keyboard_sequence
+            return keyboard_sequence.run(self,args,cancel,deadline,valid,bound_window=keyboard_anchor)
         try: a=validate(args)
         except (ValueError,TypeError):
             if isinstance(args,dict) and args.get('kind')=='key':
                 return 'Invalid key. Use one key like enter, tab or escape or one chord such as cmd+a in text. Set x, y and delta to 0.'
             return 'Invalid Mac action. No input sent.'
-        def valid(): return s.actions and not s.closed and not cancel.is_set() and not s.stop.is_set() and time.monotonic()<deadline and (not isinstance(s.did,DesktopMap) or stable(s.did,d.displays()))
         app=args['app']
         if not s.actions: return 'No action authorized.'
         if not valid(): return 'Cancelled.'
@@ -265,9 +281,9 @@ class Controls:
             return 'Bring that window forward with focus_window first.'
         if frame and front: app=frame.target_name
         if s.visual and a.kind in ('type','key') and not global_key:
-            if not s.view or s.view.generation!=s.generation or not s.view.keyboard:
+            if keyboard_anchor is None and (not s.view or s.view.generation!=s.generation or not s.view.keyboard):
                 return 'No recent display frame. Observe the input destination first.'
-            if s.view.keyboard!=visual.focus(d):
+            if (keyboard_anchor or s.view.keyboard)!=visual.focus(d):
                 return 'Focus changed. Inspect the current destination before typing.'
         if frame:
             s.log('input.target',display_id=frame.display[0],kind=a.kind,

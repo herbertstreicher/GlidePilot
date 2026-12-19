@@ -1,6 +1,7 @@
 """A separate, explicitly started session. Never send local speech to Live."""
 import asyncio
 import hashlib
+import math
 from pathlib import Path
 import threading
 import time
@@ -19,6 +20,11 @@ APPS = {'safari':'Safari', 'finder':'Finder', 'mail':'Mail', 'notes':'Notes',
         'outlook':'Microsoft Outlook', 'chrome':'Google Chrome', 'text edit':'TextEdit',
         'calendar':'Calendar', 'preview':'Preview', 'messages':'Messages'}
 
+
+if __import__('host').WINDOWS:
+    APPS = {'notepad':'Notepad','file explorer':'File Explorer','edge':'Microsoft Edge',
+            'chrome':'Google Chrome','outlook':'Outlook','calculator':'Calculator',
+            'settings':'Settings','paint':'Paint','word':'Word','firefox':'Firefox'}
 
 def load_decoder():
     # Source checkouts omit weights. Only use installed data matching the
@@ -155,7 +161,7 @@ class LocalNavigation:
 
     async def run(self,decoder):
         s=self.s
-        if not s.actions or not s.visual:raise LiveError('Enable Control my Mac first.')
+        if not s.actions or not s.visual:raise LiveError('Enable desktop control first.')
         start=time.monotonic()
         self.deadline=start+self.limit if self.limit else float('inf')
         s.connected()
@@ -170,7 +176,7 @@ class LocalNavigation:
             while not s.stop.is_set() and time.monotonic()<self.deadline:
                 now=time.monotonic()
                 if now>=next_tick:
-                    s.report('stats',({},int(self.deadline-now if self.limit else now-start)))
+                    s.report('stats',({},math.ceil(self.deadline-now) if self.limit else int(now-start)))
                     next_tick=now+1
                 if now-mic.last>=.35:
                     # Reconnection must not join speech from opposite sides of

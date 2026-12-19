@@ -43,6 +43,8 @@ def image_event(identity, text, image):
 
 
 def stack(d):
+    if getattr(d,'platform',None)=='windows':
+        return d.window_stack()
     # GlidePilot is omitted from the stream but must occlude input underneath it.
     return tuple((int(w['kCGWindowOwnerPID']),int(w['kCGWindowNumber']),
                   int(w['kCGWindowLayer']),window_box(w))
@@ -123,13 +125,18 @@ def selected_crop(scope,args,generation,previous):
     return None
 
 
+def desktop_changed(a,b):
+    """A wider view may contain results even when the zoomed field is unchanged."""
+    return a.pixels.size!=b.pixels.size or ImageChops.difference(a.pixels,b.pixels).getbbox() is not None
+
+
 def same_view(a,b):
     # A thresholded pixel count alone can miss a small label or focus change.
     if (a.generation,a.crop,a.rows,a.keyboard)!=(b.generation,b.crop,b.rows,b.keyboard):
         return False
     def equal(x,y):
         return x.size==y.size and ImageChops.difference(x,y).getbbox() is None
-    return (equal(a.pixels,b.pixels) and (not a.crop or equal(a.render(),b.render())))
+    return not desktop_changed(a,b) and (not a.crop or equal(a.render(),b.render()))
 
 
 def window_crop(scope,keyboard):
@@ -147,7 +154,7 @@ def snapshot(source, args, generation, previous=None, *, focus_window=False):
     d=source.driver
     crop=selected_crop(source.did,args,generation,previous)
     def capture():
-        if crop and isinstance(source.screen,DesktopCapture):
+        if crop and (isinstance(source.screen,DesktopCapture) or getattr(d,'platform',None)=='windows'):
             return source.screen.get_detail(crop)
         return source.screen.get(),None
     rows=stack(d)
@@ -195,6 +202,13 @@ def mouse(source,a,valid,same_patch,ax_context,expected=None):
     fresh=source.screen.get_detail(view.crop)[0] if view.detail is not None else source.screen.get()
     if not same_patch(view.pixels,fresh,a):
         return 'The visible target changed. No input sent.'
+    if getattr(d,'platform',None)=='windows':
+        source.log('input.target',kind=a.kind,display_id=display[0],target='visual')
+        source.log('input.sending',kind=a.kind)
+        if not d.send_pointer(a,pos,unchanged):
+            return 'Stopped. Target changed or cancelled. Check for partial effects.'
+        source.log('input.sent',kind=a.kind)
+        return 'Delivered '+a.kind+'. Check the result.'
     q=d.q
     right=a.kind=='right_click'
     button=q.kCGMouseButtonRight if right else q.kCGMouseButtonLeft
@@ -229,3 +243,39 @@ def mouse(source,a,valid,same_patch,ax_context,expected=None):
                 if i==1 and a.kind=='double_click':time.sleep(.065)
     source.log('input.sent',kind=a.kind)
     return 'Delivered '+a.kind+'. Inspect the result. A first click may only activate a window.'
+
+
+def initial_view(source, args, generation, current, samples):
+    """Bind first Screen coordinates to a new local observation.
+
+    Require two stable pre-delegation images, identical target owners, a
+    fresh capture, then the normal independent visual.mouse preflight.
+    Never use the stream alone to dispatch an input or infer text focus.
+    """
+    from mac_actions import validate, same_patch
+    if not source.visual or not current() or len(samples)!=2:
+        return None
+    if source.delegated_at is None or time.monotonic()-source.delegated_at>6:
+        return None
+    first,last=samples
+    if not (0 < last[0]-first[0] < .55 and 0 <= source.delegated_at-last[0] < .5):
+        return None
+    steps=[a for a,_ in args['groups']] if args['kind']=='sequence' else [args]
+    points=[a for a in steps if a['kind'] in POINTERS]
+    if not points or steps[0]['kind'] not in ('focus_window',*POINTERS):
+        return None
+    if any(a['app']!='Screen' for a in points):
+        return None
+    fresh=snapshot(source,dict(kind='observe'),generation)
+    for step in points:
+        if not current():return None
+        action=validate(step)
+        display,pos=pointer(source.did,source.driver.displays(),action)
+        if not display:return None
+        target=hit(fresh.rows,pos,display,source.driver)
+        if not target or target[2]!=0:return None
+        for _,image,rows in samples:
+            if (hit(rows,pos,display,source.driver)!=target or
+                    not same_patch(image,fresh.pixels,action)):
+                return None
+    return fresh if current() else None

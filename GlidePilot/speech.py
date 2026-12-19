@@ -95,6 +95,9 @@ class Microphone:
         self.rate=0
 
     def request(self):
+        if __import__('sys').platform=='win32':
+            self.events.put(("permission",True,0))
+            return
         from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
         status=AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)
         if status==0:

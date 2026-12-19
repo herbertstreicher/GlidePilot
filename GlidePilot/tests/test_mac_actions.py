@@ -31,7 +31,7 @@ class MacActions(unittest.TestCase):
     def test_backend(self):
         r=config(True)['delegation']['responses']
         self.assertFalse(r.get('include_input_audio',False))
-        self.assertEqual({t['name'] for t in r['tools']},{'mac_control','mac_drag','mac_files'})
+        self.assertEqual({t['name'] for t in r['tools']},{'mac_control','mac_drag','mac_files','mac_keyboard'})
         self.assertEqual(ActionProbe(Mock(),threading.Event()).session()['delegation']['responses']['tools'],r['tools'])
     def test_click_and_display(self):
         self.assertIn('Delivered',self.run_step(args()))

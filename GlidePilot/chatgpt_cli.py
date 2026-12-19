@@ -12,6 +12,10 @@ from providers import Cancelled, terminate_process
 
 
 def executable():
+    if os.name=='nt':
+        path=shutil.which('codex.exe')
+        if path:return path
+        raise RuntimeError('Install the native Codex CLI on PATH and sign in with ChatGPT.')
     for path in (
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
         "/Applications/Codex.app/Contents/Resources/codex",
@@ -24,7 +28,7 @@ def executable():
 
 def cli_environment():
     # Let Codex handle its own credential store. Do not inherit API credentials or service overrides.
-    return {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL")
+    return {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP")
             if k in os.environ}
 
 

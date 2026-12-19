@@ -144,6 +144,10 @@ def resolve_cli() -> str:
     raise RuntimeError("Claude Code not found. Install the official CLI, open Terminal, run claude, and sign in.")
 
 def terminate_process(proc: subprocess.Popen) -> None:
+    if os.name=="nt":
+        proc.kill()
+        proc.wait()
+        return
     try: os.killpg(proc.pid,signal.SIGTERM)
     except ProcessLookupError: pass
     try: proc.wait(timeout=2)
@@ -209,7 +213,7 @@ def generate(cfg: ProviderConfig, prompt: str, photo: bytes, stop: threading.Eve
         actions=[
             {"kind":"point","reason":"Show where the sample document is.","risk":"routine","x":490,"y":391},
             {"kind":"click","reason":"Select the sample document.","risk":"routine","x":490,"y":391},
-            {"kind":"done","reason":"Demo sequence completed without controlling the desktop.","risk":"routine","text":"You have tested the observe → propose → approve → act loop. Choose a real provider to control your Mac."},
+            {"kind":"done","reason":"Demo sequence completed without controlling the desktop.","risk":"routine","text":"You have tested the observe → propose → approve → act loop. Choose a real provider to control your desktop."},
         ]
         return json.dumps(actions[min(step,2)])
     if cfg.route == CHATGPT_ROUTE:

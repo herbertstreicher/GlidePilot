@@ -3,7 +3,11 @@ import datetime, json, os, re, secrets, stat, sys, threading, time
 from pathlib import Path
 
 VERSION='0.11.3'
-DIRECTORY=Path.home()/'Library'/'Logs'/'GlidePilot'
+from host import WINDOWS, LOGS as DIRECTORY
+
+def owned(st):
+    return not (getattr(st,'st_file_attributes',0) & 0x400) if WINDOWS else st.st_uid==os.getuid()
+
 LIMIT=2*1024*1024
 KEEP=40
 SOURCES={'visual_loop','file_service','drag_control','accessible_controls','display_capture','display_map','window_index','workspace_control','calculator_math','direct_actions','calculator_input','app','diagnostics','desktop','voice_ui','live_api','live_desktop','live_probe',
@@ -49,8 +53,11 @@ source_ready matched listening'''.split())
 COUNTERS.update({'detail','size_bytes'})
 TAGS.update({'visual','magnify','task_blocked','stop_task','file_wait_download','download_pending','download_missing'})
 COUNTERS.add('audio_code')
-SOURCES.update({'navigation','local_navigation'})
-TAGS.update({'local','navigate','scroll_run'})
+SOURCES.update({'keyboard_sequence','navigation','local_navigation'})
+EVENTS.update({'keyboard.sequence','sequence.step','initial.view','controls.enable'})
+SOURCES.add('action_sequence')
+TAGS.add('sequence')
+TAGS.update({'mac_keyboard','keyboard','local','navigate','scroll_run'})
 EVENTS.update({'navigation.first_input','navigation.first_tool','navigation.gap','navigation.end',
                'audio.quiet','model.fallback','visual.reused'})
 EVENTS.update({'mic.open_failed','visual.change','download.wait','download.ready'})
@@ -95,18 +102,18 @@ class Journal:
         try:
             self.folder.mkdir(parents=True,exist_ok=True,mode=0o700)
             st=self.folder.lstat()
-            if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid(): raise PermissionError
-            self.folder.chmod(0o700)
+            if not stat.S_ISDIR(st.st_mode) or not owned(st): raise PermissionError
+            if not WINDOWS: self.folder.chmod(0o700)
             paths=[]
             for p in self.folder.glob('gp-*.jsonl'):
                 if not re.fullmatch(r'gp-\d{8}-\d{6}-[a-f0-9]{12}\.jsonl',p.name): continue
                 try:
                     info=p.lstat()
-                    if stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid(): paths.append((info.st_mtime,p))
+                    if stat.S_ISREG(info.st_mode) and owned(info): paths.append((info.st_mtime,p))
                 except OSError: pass
             for i,(mtime,p) in enumerate(sorted(paths,reverse=True)):
                 if i>=KEEP-1 or mtime<time.time()-7*86400: p.unlink(missing_ok=True)
-            os.close(os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600))
+            os.close(os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|getattr(os,'O_NOFOLLOW',0),0o600))
         except OSError: self.failed=True
         self('log.start',mode=mode,**fields)
 
@@ -116,7 +123,7 @@ class Journal:
             with self.lock:
                 now=datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
                 row=dict(time=now,ms=int(1000*(time.monotonic()-self.started)),session=self.id,
-                         version=VERSION,event=event if event in EVENTS else 'unknown')
+                         version=VERSION,build=44,event=event if event in EVENTS else 'unknown')
                 if exc is not None:
                     self.counts['errors']+=1
                     row['exception']=type(exc).__name__ if type(exc).__name__ in {
@@ -143,11 +150,12 @@ class Journal:
                     if row.get('result')=='blocked': self.counts['blocked']+=1
                 if event=='log.end': row.update(self.counts)
                 data=(json.dumps(row,separators=(',',':'))+'\n').encode()
-                fd=os.open(self.path,os.O_WRONLY|os.O_APPEND|os.O_NOFOLLOW|os.O_NONBLOCK)
+                if WINDOWS and not owned(self.path.lstat()):raise OSError
+                fd=os.open(self.path,os.O_WRONLY|os.O_APPEND|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0)|getattr(os,'O_BINARY',0))
                 try:
                     st=os.fstat(fd)
-                    if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_nlink!=1
-                            or st.st_mode & 0o077 or st.st_size+len(data)>LIMIT): raise OSError
+                    if (not stat.S_ISREG(st.st_mode) or not owned(st) or st.st_nlink!=1
+                            or (not WINDOWS and st.st_mode & 0o077) or st.st_size+len(data)>LIMIT): raise OSError
                     if os.write(fd,data)!=len(data): raise OSError
                 finally: os.close(fd)
         except Exception: self.failed=True  # Never interfere with the stop control.

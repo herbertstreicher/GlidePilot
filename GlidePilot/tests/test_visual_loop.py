@@ -54,7 +54,7 @@ class Visual(unittest.IsolatedAsyncioTestCase):
         return json.loads(content[0]['text'])['status']
     def test_live_schema(self):
         tools=config(True)['delegation']['responses']['tools']
-        kinds=tools[0]['parameters']['properties']['kind']['enum']
+        kinds=tools[0]['parameters']['properties']['actions']['items']['properties']['kind']['enum']
         self.assertIn('magnify',kinds)
         self.assertTrue({'inspect_controls','search_field','activate_control','navigate','scroll_run'} <= set(kinds))
         self.assertTrue({'zoom_window','raise_window'}.isdisjoint(kinds))

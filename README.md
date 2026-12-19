@@ -12,6 +12,20 @@ We want to hear from people who rely on voice or alternative input every day. Te
 
 Good places to start include keyboard and VoiceOver access to **End & mute**, handling natural pauses without losing a task, and checking that an edit took effect across different display sizes. See [contribution ideas and test instructions](CONTRIBUTING.md).
 
+## Build 44 in this checkout
+
+Use **Settings → Custom instructions** while muted to save nicknames, preferred apps and other defaults. Your Mac stores them locally. Each Live session shares the full text with OpenAI, including in view-only mode. [How to edit or clear your instructions](GlidePilot/README.md#custom-instructions).
+
+### Pointer and field checks from build 43
+
+This version can check initial click targets against recent frames and a new capture. It can ask the active app to expose missing text controls. See the [control notes](GlidePilot/README.md#first-pointer-action-and-missing-fields-in-build-43).
+
+### Ordered actions from build 42
+
+GlidePilot can run an ordered group of visible clicks, window focus and keystrokes from one model request. It checks the target at each step and sends the final view back. Control stays interruptible. When the model needs to inspect new information, it can request another turn.
+
+While muted, choose **Settings → Session length** for 5, 10 or 20 minutes, or No time limit. The timer estimates active video charges. Backend model and tool charges are separate. **Session → Live action model** offers GPT-6 Luna or GPT-6.1 Terra. See the [model and billing guide](GlidePilot/README.md#live-action-model). The build 40 download below predates these changes.
+
 ## Faster navigation in 0.11.3 build 40
 
 For everyday movement, enable **Control my Mac** and choose **Session → Start Local Navigation**. This separate mode uses the on-device English speech weights included in the Mac download and needs no API key. Try “Open Safari”, “Page down”, “Next tab”, or “Keep scrolling”. Speak to interrupt a scrolling run. **End & mute** remains the immediate local stop.
@@ -23,7 +37,7 @@ Use **Start sharing** for open-ended work. Live can now group up to four navigat
 - **Live sessions cost money.** This version uses the OpenAI Live API and requires a project key with access to the configured model, `gpt-live-1.2`. A ChatGPT subscription alone does not enable this mode. The **Test API** button also makes a paid call.
 - **Sharing includes every active display and microphone audio.** OpenAI may also receive visible control labels and states, close-ups, window geometry, matching filenames, paths and metadata. Close sensitive content on every screen first. View-only sharing still sends audio and video.
 - **Mac control acts without per-step confirmation.** Nearby voices, misleading content and model mistakes can cause unintended actions, including typing in Terminal, sending messages or moving files to Trash. Try a disposable document first. Avoid sensitive tasks.
-- **Plan how you will stop.** The app opens muted. Choose **End & mute** or press **Escape** with the GlidePilot panel focused. A spoken stop depends on network and model response. Ending a session cannot undo actions already taken. Sessions stop after five minutes by default. While muted, turn on **Settings → No time limit** to keep sharing until you stop or the service disconnects. This choice is saved. API charges continue while sharing. Spoken replies are off.
+- **Plan how you will stop.** The app opens muted. Choose **End & mute** or press **Escape** with the GlidePilot panel focused. A spoken stop depends on network and model response. Ending a session cannot undo actions already taken. Sessions stop after five minutes by default. While muted, select **No time limit** in Settings to keep sharing until you stop or the service disconnects. This choice is saved. API charges continue while sharing. Spoken replies are off.
 
 ## Download the Mac app
 

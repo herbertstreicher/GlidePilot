@@ -69,8 +69,11 @@ class ActionProbe(Probe):
         self.brain=DesktopSource(None,None,None,True,report,stop)
         # Entire actuator is replaced, including URL and application launch.
         def simulate(args,cancel,deadline):
-            if args['kind']=='type' and args['text'].strip().casefold()=='green apple':
-                self.dispatched=True
+            groups=args['groups'] if args['kind']=='sequence' else [(args,1)]
+            for part,_ in groups:
+                for step in part.get('steps',[part]):
+                    if step['kind']=='type' and step['text'].strip().casefold()=='green apple':
+                        self.dispatched=True
             return 'Simulated '+args['kind']+' in a blank TextEdit note.'
         self.brain.controls.run=simulate
 

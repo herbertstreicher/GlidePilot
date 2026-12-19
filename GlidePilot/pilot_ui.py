@@ -1,5 +1,6 @@
 """Small reusable controls for the single-window Stream view."""
 import math
+from host import WINDOWS
 import tkinter as tk
 from tkinter import font as tkfont
 from PIL import Image, ImageDraw, ImageTk
@@ -18,7 +19,7 @@ PAD=24
 INNER=WIDTH-2*PAD
 
 def font(size,bold=False):
-    return ('Helvetica Neue',-round(size*1.09),'bold' if bold else 'normal')
+    return ('Segoe UI' if WINDOWS else 'Helvetica Neue',-round(size*1.09),'bold' if bold else 'normal')
 
 def label(p,text='',size=13,fg=LIGHT,bold=False,align='left',**kw):
     return tk.Label(p,text=text,font=font(size,bold),bg=kw.pop('bg',BG),fg=fg,

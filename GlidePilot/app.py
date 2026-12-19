@@ -2,6 +2,7 @@
 from __future__ import annotations
 import io, json, os, platform, queue, threading, time, tkinter as tk
 import navigation
+import host
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageTk
@@ -333,8 +334,8 @@ class Pilot:
         self.endpoint_ent.configure(state="disabled" if no_api or ROUTES[route][2] else "normal")
         self.key_ent.configure(state="disabled" if no_api else "normal")
         hints={CHATGPT_ROUTE:"Uses your ChatGPT sign-in and Codex quota. Leave the model blank for the default. No API key needed.",
-               OLLAMA_ROUTE:"Start Ollama on this Mac, then find models. Choose a local vision model. Cloud models may forward data.",
-               STUDIO_ROUTE:"Start the LM Studio server on this Mac. Find models, then choose a vision model.",
+               OLLAMA_ROUTE:"Start Ollama on this computer, then find models. Choose a local vision model. Cloud models may forward data.",
+               STUDIO_ROUTE:"Start the LM Studio server on this computer. Find models, then choose a vision model.",
                CLI_ROUTE:"Uses your official Claude Code login and its quota. Requires current CLI. No API key is read.",
                DEMO_ROUTE:"Safe simulation. No account, network or native input.",
                "LM Studio / Ollama / OpenAI-compatible":"Use a vision model loaded in LM Studio. Ollama: http://127.0.0.1:11434/v1. Remote HTTPS endpoints also supported.",
@@ -344,9 +345,12 @@ class Pilot:
         self.route_hint.configure(text=hints[route])
         self.invalidate_check()
     def mac_driver(self):
-        if self.mac is None:self.mac=MacDesktop()
+        if self.mac is None:self.mac=host.driver()
         return self.mac
     def permissions(self):
+        if host.WINDOWS:
+            messagebox.showinfo("Windows access","Use a regular desktop session. Enable desktop microphone access in Windows Settings. Elevated windows and the secure desktop are outside GlidePilot’s control.")
+            return
         try:
             d=self.mac_driver();s,a=d.permissions(self.target_pid)
             if s and a: messagebox.showinfo("Permissions","Screen Recording and Accessibility are enabled.");return
@@ -632,8 +636,13 @@ class Pilot:
         self.settings_btn.configure(state="normal");self.route_box.configure(state="readonly");self.run_btn.configure(state="normal");self.auto_control.configure(state="normal")
         if self.speech.ready:
             self.speech.follow("next",msg,None if status=="STOPPED" else msg if spoken else status.lower()+". "+msg[:130])
-        elif spoken and self.voice.get() and platform.system()=="Darwin":
+        elif spoken and self.voice.get() and platform.system() in ("Darwin","Windows"):
             import subprocess
+            if host.WINDOWS:
+                self.speaker=subprocess.Popen(host.say(),stdin=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW)
+                self.speaker.stdin.write(msg[:500].encode())
+                self.speaker.stdin.close()
+                return
             self.speaker=subprocess.Popen(["/usr/bin/say","--",msg[:500]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     def stop_now(self):
         if self.stream: self.stream.end()
@@ -657,6 +666,7 @@ class Pilot:
         self.root.destroy()
 
 def main(check_chatgpt=False,select_chatgpt=True):
+    host.startup()
     root=tk.Tk(className="GlidePilot")
     root.withdraw()
     diagnostics.install(root,diagnostics.Journal("app"))

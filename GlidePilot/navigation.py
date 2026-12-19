@@ -11,6 +11,9 @@ KEYS = {
     'go back': 'cmd+leftbracket', 'go forward': 'cmd+rightbracket',
 }
 BROWSERS = {'safari', 'googlechrome', 'firefox', 'microsoftedge', 'bravebrowser'}
+if __import__('host').WINDOWS:
+    KEYS.update({'go back':'option+left','go forward':'option+right'})
+    BROWSERS.update({'chrome','msedge','brave'})
 SCROLL = {'scroll down': -5, 'scroll up': 5}
 SPEEDS = {'slow': .55, 'normal': .28, 'fast': .12}
 COMMANDS = (*KEYS, *SCROLL)

@@ -1,5 +1,5 @@
 """One full-duplex WebRTC call. The API key is only used for the SDP exchange."""
-import asyncio, json, time, urllib.request, urllib.error, re
+import asyncio, json, math, time, urllib.request, urllib.error, re
 from diagnostics import recorder
 from intent import boundary
 from fractions import Fraction
@@ -80,6 +80,15 @@ class Track(MediaStreamTrack):
             raise MediaStreamError from None
 
 DEFAULT_LIMIT = 5 * 60
+# https://developers.openai.com/api/docs/pricing#live-session-duration
+# GPT-Live-1.2 video includes audio. Neither model tokens nor tool fees are included.
+VIDEO_CENTS_PER_MINUTE = 7
+
+
+def video_cost(seconds):
+    """Whole active seconds, rounded half up to cents only for display."""
+    cents = (max(0, int(seconds)) * VIDEO_CENTS_PER_MINUTE + 30) // 60
+    return f"${cents // 100}.{cents % 100:02d}"
 
 
 def clock_text(seconds, unlimited):
@@ -107,6 +116,7 @@ class Call:
         self.work=set()
         self.channel=None
         self.deadline=0
+        self.active_since=None
 
     def start_timer(self, now):
         # The same deadline protects input, file waits and the transport.
@@ -116,7 +126,11 @@ class Call:
     def clock_seconds(self, now):
         if self.limit is None:
             return max(0, int(now - self.started_at))
-        return max(0, int(self.deadline - now))
+        return max(0, math.ceil(self.deadline - now))
+
+    def report_clock(self, now):
+        seconds = 0 if self.active_since is None else max(0, int(now-self.active_since))
+        self.report('stats',(dict(self.count,video_seconds=seconds),self.clock_seconds(now)))
 
     def fail(self,message):
         if not self.stop.is_set(): self.error=message
@@ -146,6 +160,9 @@ class Call:
                 self.fail('Live API error '+(code if re.fullmatch('[a-z_]{2,64}',str(code)) else ''))
             elif kind=='session.started' and not self.ready:
                 self.log('session.ready')
+                self.active_since=time.monotonic()
+                if self.limit is None or self.limit >= DEFAULT_LIMIT:
+                    self.start_timer(self.active_since)
                 self.ready=True
                 self.source.connected()
                 self.report('status','Streaming')
@@ -224,6 +241,7 @@ class Call:
                 raise
             self.log('model.fallback')
             self.report('status','Using the default action model')
+            self.report('model_fallback',True)
             options['model']=DEFAULT_ACTION_MODEL
             return await asyncio.to_thread(offer,key,session,sdp)
 
@@ -278,11 +296,12 @@ class Call:
                     self.log('media.stats',**self.count,input_chars=self.chars['input'],output_chars=self.chars['output'],ready=self.ready)
                 if now-last>=1:
                     last=now
-                    self.report('stats',(dict(self.count),self.clock_seconds(now)))
+                    self.report_clock(now)
                 await self.source.tick(self)
                 await asyncio.sleep(.04)
         finally:
             self.stop.set()
+            if self.active_since is not None: self.report_clock(time.monotonic())
             tasks=list(self.work)
             self.log('session.ending',pending=len(tasks),input_chars=self.chars['input'],output_chars=self.chars['output'],**self.count)
             for task in tasks: task.cancel()

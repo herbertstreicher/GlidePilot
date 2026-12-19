@@ -1,6 +1,7 @@
 """Voice is another input surface for Pilot. It has no desktop event API."""
 from __future__ import annotations
 import natural
+import host
 from live_session import Session
 import threading
 import context_actions as media
@@ -25,7 +26,7 @@ ORANGE="#ffcf83"
 GUIDE=[
     ("Play a video","Play the movie review   /   Play the second one","In Safari on YouTube, GlidePilot checks visible titles first. Include a few words from the title."),
     ("Open a website","Open up YouTube   /   Take me to Google Maps","Recognized sites open in Safari. No screenshot or model request."),
-    ("Open an app","Bring up Safari   /   Open TextEdit","GlidePilot can launch common Mac apps by name."),
+    ("Open an app","Bring up Safari   /   Open TextEdit","GlidePilot can launch common apps by name."),
     ("Make a note","Write green apple in TextEdit","Creates a fresh temporary text file. Use Save As to keep it."),
     ("Use a window","In Safari, enter green apple in the note","Check the task and front window. Say “Share this window” for ChatGPT."),
     ("Review","Yes   /   No   /   Approve   /   Reject","Only used in the demo or when direct actions are disabled."),
@@ -144,7 +145,7 @@ class VoicePanel:
         if self.mic: self.mic.invalidate()
         self.label.set("Listening · Mute")
         try:
-            self.spoken=subprocess.Popen(["/usr/bin/say","-r","192","-f","-"],
+            self.spoken=subprocess.Popen(host.say(),
                 stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             self.spoken.stdin.write((" ".join(spoken.split())[:420]+"\n").encode())
             self.spoken.stdin.close()
@@ -163,7 +164,7 @@ class VoicePanel:
         if self.p.speaker and self.p.speaker.poll() is None: self.p.speaker.terminate()
         self.mic=Microphone()
         self.label.set("Cancel mic")
-        self.feedback("Waiting for microphone access. Audio is processed on this Mac.")
+        self.feedback("Waiting for microphone access. Audio is processed on this computer.")
         try: self.mic.request()
         except Exception as exc: self.disable("Cannot open the microphone. "+str(exc)[:105],True)
 
@@ -223,7 +224,7 @@ class VoicePanel:
             if not value:
                 self.disable("Allow GlidePilot in System Settings → Privacy & Security → Microphone, then try again.",True)
                 return
-            self.feedback("Loading English recognition on this Mac…")
+            self.feedback("Loading English recognition on this computer…")
             m.start()
         elif kind=="ready":
             self.ready=True
@@ -305,6 +306,8 @@ class VoicePanel:
         self.follow("review","Review   ·   Say “Yes”, “No”, “Status” or “Instead …”.",note[:145]+". Go ahead?")
 
     def apps(self):
+        if host.WINDOWS:
+            return self.p.mac_driver().apps()
         from AppKit import NSWorkspace
         return [(int(a.processIdentifier()),str(a.localizedName())) for a in
                 NSWorkspace.sharedWorkspace().runningApplications()
@@ -357,6 +360,7 @@ class VoicePanel:
         answer=bool((ongoing and turn=="answer" and p.answering and p.status.get()=="QUESTION"
                     and re.search(r"\b(which|what)\b",p.approval_label.get(),re.I))
                     or (idle and time.monotonic()<self.media_until))
+        if host.WINDOWS:return False
         req=media.intent(transcript,answer)
         if not req: return False
         try: driver=p.mac_driver()
