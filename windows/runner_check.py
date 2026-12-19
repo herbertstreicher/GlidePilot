@@ -50,7 +50,20 @@ with subprocess.Popen([sys.executable,'-I',__file__,'--child'],stdout=subprocess
         result=s.controls.run(plan,threading.Event(),time.monotonic()+10)
         print(result)
         assert result.startswith('Delivered')
-        assert gui.GetWindowText(h).strip()=='Blue Kite'
+        # GetWindowText only returns captions for foreign processes. Read this
+        # disposable fixture with the same UIA value check used before Enter.
+        token=access.field(child.pid)
+        assert token
+        text=access.value(token)
+        assert text and text.strip()=='Blue Kite' and text.endswith(('\r','\n')),repr(text)
         print('Verified pointer, text and Enter on a disposable edit control')
+        fixture=threading.Event()
+        cancel_at=time.monotonic()+12
+        inspect=s.controls.run(step('inspect_controls'),fixture,cancel_at)
+        assert inspect.startswith('Position') or inspect.startswith('Observed')
+        move=dict(step('move_window',x=500,y=500),app=target.ref)
+        assert s.controls.run(move,fixture,cancel_at).startswith('Verified')
+        assert s.controls.run(dict(step('minimize_window'),app=target.ref),fixture,cancel_at).startswith('Verified')
+        print('Verified window move and minimize')
     finally:
         child.terminate()

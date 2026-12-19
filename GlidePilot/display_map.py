@@ -1,6 +1,7 @@
 """One geometry transform shared by capture, window discovery and desktop input."""
 from dataclasses import dataclass
 from math import sqrt
+from host import WINDOWS
 from PIL import Image
 from desktop import contains,display_for_rect
 from core import action_position
@@ -48,7 +49,7 @@ class DesktopMap:
         return result
 
     def describe(self):
-        return ' '.join(('Built-in' if builtin else 'External')+' display '+str(did)+' '+str(self.normalized(rect))
+        return ' '.join((('Primary' if builtin else 'Secondary') if WINDOWS else ('Built-in' if builtin else 'External'))+' display '+str(did)+' '+str(self.normalized(rect))
                         for did,builtin,rect in self.layout)
 
 def normalize(rect,bounds):

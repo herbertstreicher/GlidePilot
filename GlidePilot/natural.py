@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 from dataclasses import dataclass
 from voice_commands import normal
+from host import WINDOWS
 
 SITES={
     'youtube':('YouTube','https://www.youtube.com/'),
@@ -21,6 +22,11 @@ APPS={'safari':('Safari','com.apple.Safari'),'textedit':('TextEdit','com.apple.T
       'calendar':('Calendar','com.apple.iCal'),'calculator':('Calculator','com.apple.calculator'),
       'mail':('Mail','com.apple.mail'),'music':('Music','com.apple.Music'),
       'maps':('Maps','com.apple.Maps'),'chrome':('Google Chrome','com.google.Chrome')}
+if WINDOWS:
+    APPS.update({name.casefold():(name,None) for name in ('Notepad','Microsoft Edge','Paint','File Explorer','Firefox','Outlook')})
+    APPS.update({'textedit':('Notepad',None),'finder':('File Explorer',None),'safari':('Microsoft Edge',None),
+                 'edge':('Microsoft Edge',None)})
+
 @dataclass(frozen=True)
 class Request:
     kind: str
@@ -41,6 +47,7 @@ def clean(text):
     return t.strip(' ,')
 
 def understand(text):
+    if WINDOWS:text=re.sub(r'(?i)\bnotepad\b','textedit',text)
     t=clean(text)
     # Only exact, affirmative requests can trigger a local action.
     m=re.fullmatch(r'(?:open(?: up)?|bring up|go to|take me to|pull up|launch|start|show me|switch to|visit|navigate to|let\'s open) (?:the )?(.+?)(?: in (?:a new tab in )?safari| on safari| in a new tab)?',t)
@@ -81,7 +88,7 @@ def route(text):
         m=re.fullmatch(r'((?:what|read|describe|summari[sz]e|show|tell) .+?),? '+named[0],t)
         if m and not re.search(r'\b(?:in|into|on|with|using)$',m[1]):
             return (APPS[named[0]][0],m[1])
-    for app in ('safari','textedit','finder','notes','calendar','chrome'):
+    for app in (tuple(APPS) if WINDOWS else ('safari','textedit','finder','notes','calendar','chrome')):
         # Resolve app at either end or in a phrase such as 'find X in Safari and ...'.
         m=re.fullmatch(r'(?:(?:open(?: up)?|use|using|in|on|with|go to|switch to) )?'+app+r'[, ]+(?:(?:and|then) )?(.+)',t)
         if m: return (APPS[app][0],m[1].lstrip(', '))
@@ -92,6 +99,22 @@ def route(text):
     return None
 
 def run(req):
+    if WINDOWS:
+        import os
+        from winpilot.controls import launch
+        if req.kind=='site':
+            name,url=SITES[req.key]
+            os.startfile(url)
+            return 'Browser','Opened '+name
+        if req.kind=='note':
+            path=Path(tempfile.mkdtemp(prefix='GlidePilot-'))/'GlidePilot note.txt'
+            path.write_text(req.text,encoding='utf-8')
+            os.startfile(path)
+            return 'Notepad','Opened a new note. Use Save As to keep it.'
+        if req.kind=='app':
+            app=APPS[req.key][0]
+            if launch(app,lambda:True):return app,'Opened '+app
+        raise ValueError('Cannot launch destination')
     if req.kind=='site':
         name,url=SITES[req.key]
         # Safari is explicit so an unrelated default URL handler cannot receive commands.

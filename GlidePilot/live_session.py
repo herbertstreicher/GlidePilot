@@ -146,11 +146,16 @@ class Session:
         try:
             d=p.mac_driver()
             pid=d.foreground()[0]
-            xy=d.q.CGEventGetLocation(d.q.CGEventCreate(None))
-            new=(float(xy.x),float(xy.y))
+            windows=getattr(d,'platform',None)=='windows'
+            if windows:
+                import win32api
+                new=win32api.GetCursorPos()
+            else:
+                xy=d.q.CGEventGetLocation(d.q.CGEventCreate(None))
+                new=(float(xy.x),float(xy.y))
             previous=self.mouse
             self.mouse=new
-            typing=(hasattr(d.q,"CGEventSourceSecondsSinceLastEventType") and
+            typing=(any(win32api.GetAsyncKeyState(k)&0x8000 for k in range(8,256)) if windows else hasattr(d.q,"CGEventSourceSecondsSinceLastEventType") and
                     d.q.CGEventSourceSecondsSinceLastEventType(d.q.kCGEventSourceStateHIDSystemState,d.q.kCGEventKeyDown)<.12)
             if previous and (pid not in (p.target_pid,os.getpid()) or typing or
                     sum((a-b)**2 for a,b in zip(new,previous))>64):

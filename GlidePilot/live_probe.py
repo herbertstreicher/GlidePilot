@@ -14,7 +14,11 @@ class Probe:
         root = Path(__file__).parent
         with tempfile.TemporaryDirectory() as temp:
             path = root / 'tests' / 'fixtures' / fixture
-            if (root / 'make_fixtures.py').is_file():
+            if __import__('sys').platform=='win32':
+                from winpilot.fixture import generate
+                path=Path(temp)/fixture
+                generate(path)
+            elif (root / 'make_fixtures.py').is_file():
                 from make_fixtures import prepare
                 prepare(Path(temp))
                 path = Path(temp) / fixture
@@ -91,5 +95,5 @@ def run_actions(key,report,stop):
     c=Call(source,stop,report,limit=25)
     asyncio.run(c.run(key))
     report('frames',c.count)
-    if not source.success(c): raise LiveError('TextEdit action could not be verified. No Mac action ran.')
+    if not source.success(c): raise LiveError('TextEdit action could not be verified. No desktop action ran.')
     report('result','PASS · Live delivered a verified simulated TextEdit note.')

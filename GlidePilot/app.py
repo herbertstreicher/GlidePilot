@@ -438,7 +438,7 @@ class Pilot:
                 self.show();self.frame=data;self.target_pid=data.target_pid;self.target_name=data.target_name
                 self.target_label.set("Target  ·  "+data.target_name)
                 if data.display:
-                    label="Built-in" if data.display[1] else "External"
+                    label=("Primary" if data.display[1] else "Secondary") if host.WINDOWS else ("Built-in" if data.display[1] else "External")
                     from desktop import display_for_rect
                     count=sum(display_for_rect((screen,),data.window_bounds) is not None for screen in data.layout)
                     label=f"Across {count} displays" if count>1 else label+" display"
