@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-sys.coinit_flags=0
+sys.coinit_flags=2
 try:
     import app
     app.main()

@@ -32,7 +32,7 @@ user.SetWindowDisplayAffinity.argtypes=[wt.HWND,wt.DWORD]
 def initialize():
     # Tk and GDI must use the same coordinate space even on mixed-scale displays.
     user.SetProcessDpiAwarenessContext(-4)
-    sys.coinit_flags=0
+    sys.coinit_flags=2
 
 
 def protect_window(root):

@@ -199,8 +199,13 @@ class Sequence(unittest.IsolatedAsyncioTestCase):
                 action_sequence.parse({'actions':actions})
 
     def prime(self):
-        self.s.picture()
-        self.s.picture()
+        # Simulate separate video ticks even on Windows with a coarse monotonic clock.
+        from unittest.mock import patch
+        import time
+        now=time.monotonic()
+        for stamp in (now-.20,now-.04):
+            with patch('live_desktop.time.monotonic',return_value=stamp):
+                self.s.picture()
         self.s.delegated()
 
     async def test_first_click_from_stable_screen(self):

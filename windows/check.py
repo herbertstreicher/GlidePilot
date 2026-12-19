@@ -7,7 +7,7 @@ import os
 
 root=Path(__file__).resolve().parent
 sys.path.insert(0,str(root if (root/'app.py').exists() else root.parent/'GlidePilot'))
-sys.coinit_flags=0
+sys.coinit_flags=2
 import host
 host.startup()
 import tkinter as tk

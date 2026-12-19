@@ -35,3 +35,7 @@ jobs:
         if: always()
         working-directory: GlidePilot
         run: python ../windows/check.py
+      - name: Isolated native action fixture
+        if: always()
+        working-directory: GlidePilot
+        run: python ../windows/runner_check.py
