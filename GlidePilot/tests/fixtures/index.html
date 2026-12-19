@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>GlidePilot Safari Check 742</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#142339;color:#172c40;display:grid;place-items:center;min-height:100vh;font:20px -apple-system, sans-serif}
+main{width:min(660px,96vw);border:14px solid #23cbae;border-radius:0;background:#f5f9fc;padding:32px 42px}
+strong{font-size:15px;letter-spacing:2px;color:#007864}h1{margin:14px 0 22px;font-size:34px}
+label{display:block;margin-bottom:8px;font-size:18px}
+input{display:block;width:100%;padding:16px 18px;font:24px -apple-system;border:2px solid #8ba5bd;border-radius:8px}
+input:focus{outline:4px solid #00a488}button{border:none;color:white;background:#0c547a;font:600 20px -apple-system;padding:18px 38px;border-radius:9px;margin-top:26px}
+p{font-size:22px;color:#006755}small{display:block;margin-top:20px;color:#576779}
+</style>
+<main><strong>GLIDEPILOT  /  SAFARI 742</strong>
+<h1 id="heading">Local note</h1>
+<div id="edit"><label id="lab" for="note">Note text</label>
+<input id="note" placeholder="Click here to type" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" onfocus="lab.textContent='Note text — focused'" onblur="lab.textContent='Note text'">
+<button id="show" type="button">Preview note</button></div>
+<p hidden id="result"></p><small>Local test only. No data is submitted.</small></main>
+<script>
+document.getElementById('show').onclick=()=>{
+document.getElementById('result').textContent=document.getElementById('note').value;
+document.getElementById('edit').hidden=true;document.getElementById('heading').textContent='Note preview';document.getElementById('result').hidden=false};
+</script>
+</html>

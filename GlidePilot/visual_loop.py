@@ -1,0 +1,208 @@
+"""In-memory visual observations and coordinate input for the live desktop."""
+from __future__ import annotations
+import base64
+import io
+import json
+import time
+from dataclasses import dataclass
+from PIL import Image, ImageChops
+from desktop import contains, window_box, spans
+from display_map import DesktopMap, pointer
+
+POINTERS = ('click','double_click','right_click','scroll','point')
+MAX_MESSAGE = 60000  # serialize the entire data channel event before enforcing this limit
+
+
+def output_event(call_id, text, jpeg=None):
+    content = text
+    if jpeg:
+        url = 'data:image/jpeg;base64,' + base64.b64encode(jpeg).decode('ascii')
+        content = [dict(type='input_text', text=text),
+                   dict(type='input_image', image_url=url, detail='high')]
+    return {'type':'response.item.create', 'item':dict(type='function_call_output',
+            call_id=call_id, output=content)}
+
+
+def image_event(identity, text, image):
+    # The data channel has a smaller message budget than the video connection.
+    # Resize only the transmission copy. The hit check retains original pixels.
+    budget = MAX_MESSAGE - len(json.dumps(output_event(identity,text,b'x'))) - 8
+    for width in (1536,1152,896,672,480,320):
+        tile = image
+        if max(image.size)>width:
+            ratio = width / max(image.size)
+            tile = image.resize(tuple(max(1,round(v*ratio)) for v in image.size), Image.Resampling.LANCZOS)
+        for quality in (80,53):
+            buf = io.BytesIO()
+            tile.convert('RGB').save(buf,format='JPEG',quality=quality)
+            if 4*((buf.tell()+2)//3) <= budget:
+                event = output_event(identity,text,buf.getvalue())
+                if len(json.dumps(event))<=MAX_MESSAGE:
+                    return event
+    return None
+
+
+def stack(d):
+    # GlidePilot is omitted from the stream but must occlude input underneath it.
+    return tuple((int(w['kCGWindowOwnerPID']),int(w['kCGWindowNumber']),
+                  int(w['kCGWindowLayer']),window_box(w))
+                 for w in d.windows() if w.get('kCGWindowAlpha',1)>0)
+
+
+def hit(rows, pos, display, d):
+    dock = False
+    for pid,wid,layer,box in rows:
+        if not contains(box,pos):
+            continue
+        if pid==d.own_pid:
+            return None
+        # macOS can place a transparent desktop-sized Dock layer above windows.
+        if layer==20 and box==display[2] and d._dock_layer(
+                dict(kCGWindowLayer=layer,kCGWindowOwnerPID=pid,
+                     kCGWindowBounds=dict(zip(('X','Y','Width','Height'),box))),display):
+            dock=True
+            continue
+        if dock and not d._hit_target(pid,pos):
+            return None
+        return pid,wid,layer,box
+    return None
+
+
+def focus(d):
+    pid,_=d.foreground()
+    if not pid or pid==d.own_pid:
+        return None
+    try:
+        return pid,d.front_window(pid)
+    except RuntimeError:
+        return pid,None
+
+
+@dataclass(frozen=True)
+class View:
+    generation: int
+    pixels: Image.Image
+    rows: tuple
+    keyboard: tuple | None
+    crop: tuple | None = None
+    detail: Image.Image | None = None
+
+    def mapped(self, args):
+        if not self.crop or args['kind'] not in POINTERS:
+            raise ValueError('No active detail')
+        x,y,w,h=self.crop
+        return dict(args, app='Screen',
+                    x=min(x+w-1,x+round(args['x']*w/1000)),
+                    y=min(y+h-1,y+round(args['y']*h/1000)))
+
+    def render(self):
+        if self.detail is not None:return self.detail
+        if not self.crop:
+            return self.pixels
+        x,y,w,h=self.crop
+        W,H=self.pixels.size
+        return self.pixels.crop((round(x*W/1000),round(y*H/1000),
+                                 round((x+w)*W/1000),round((y+h)*H/1000)))
+
+
+def changed_pixels(previous, current):
+    a,b=previous.render(),current.render()
+    if a.size!=b.size:return None
+    # Visual evidence for the model. This never approves, blocks or repeats input.
+    return sum(ImageChops.difference(a,b).convert("L").histogram()[20:])
+
+
+def selected_crop(scope,args,generation,previous):
+    if args['kind']=='magnify':
+        # Keep small type legible even on a very wide pair of displays.
+        W,H=scope.bounds[2:]
+        w,h=min(300,round(1000000/W)),min(400,round(560000/H))
+        return max(0,min(1000-w,args['x']-w//2)),max(0,min(1000-h,args['y']-h//2)),w,h
+    if previous and previous.generation==generation and args['kind'] not in ('observe','open_app','open_url','focus_window','move_window','file_open','file_reveal'):
+        return previous.crop
+    return None
+
+
+def snapshot(source, args, generation, previous=None):
+    """Capture after input. A later video frame cannot replace the basis of a click."""
+    from display_capture import DesktopCapture
+    d=source.driver
+    crop=selected_crop(source.did,args,generation,previous)
+    def capture():
+        if crop and isinstance(source.screen,DesktopCapture):
+            return source.screen.get_detail(crop)
+        return source.screen.get(),None
+    rows=stack(d)
+    keyboard=focus(d)
+    image,detail=capture()
+    after=stack(d)
+    if rows!=after or keyboard!=focus(d):
+        rows=after
+        keyboard=focus(d)
+        image,detail=capture()
+    return View(generation,image,rows,keyboard,crop,detail)
+
+
+def mouse(source,a,valid,same_patch,ax_context,expected=None):
+    """An ordinary global mouse action, including activation clicks and popup menus."""
+    d=source.driver
+    view=source.view
+    if not view or view.generation!=source.generation:
+        return 'No recent display frame. Use observe first.'
+    if not isinstance(source.did,DesktopMap) or not d.input_allowed() or getattr(d,'target_only',False):
+        return 'No action authorized. Full control is required.'
+    display,pos=pointer(source.did,d.displays(),a)
+    if not display:
+        return 'Position is in a display gap. Look again.'
+    target=hit(view.rows,pos,display,d)
+    if not target:
+        return 'Covered or missing target. Check for a panel or use a system surface.'
+    pid,wid,layer,box=target
+    if expected is not None and (pid,wid)!=expected:
+        return 'Covered or different window at point. Check the new image.'
+    if layer==0 and d.separate_spaces and spans(source.did.layout,box):
+        return 'Covered by separate Spaces. Use move_window first.'
+    if not d.input_allowed(pid):
+        return 'No action authorized.'
+    def unchanged():
+        return (valid() and hit(stack(d),pos,display,d)==target and
+                'secure' not in ax_context(d,pid,pos)[1].lower())
+    if not unchanged():
+        return 'Covered, protected or changed target. Check the new image.'
+    # Use matching capture scales. Comparing the native detail overview with
+    # a video-scaled snapshot can misclassify unchanged glyphs as movement.
+    fresh=source.screen.get_detail(view.crop)[0] if view.detail is not None else source.screen.get()
+    if not same_patch(view.pixels,fresh,a):
+        return 'The visible target changed. No input sent.'
+    q=d.q
+    right=a.kind=='right_click'
+    button=q.kCGMouseButtonRight if right else q.kCGMouseButtonLeft
+    def make(kind,count=1):
+        event=q.CGEventCreateMouseEvent(None,kind,pos,button)
+        if event is None: raise RuntimeError('Unable to create input event.')
+        q.CGEventSetIntegerValueField(event,q.kCGMouseEventClickState,count)
+        return event
+    def post(event):
+        if event is None: raise RuntimeError('Unable to create input event.')
+        q.CGEventPost(q.kCGHIDEventTap,event)
+    if not unchanged():return 'Covered or changed target. Observe again.'
+    if not valid(): return 'Cancelled.'
+    source.log('input.target',kind=a.kind,display_id=display[0],target='visual')
+    source.log('input.sending',kind=a.kind)
+    post(make(q.kCGEventMouseMoved))
+    if a.kind!='point':
+        time.sleep(.045)
+        if a.kind=='scroll':
+            if not unchanged():return 'Covered or changed after hover. Look again.'
+            post(q.CGEventCreateScrollWheelEvent(None,q.kCGScrollEventUnitLine,1,a.delta))
+        else:
+            for i in range(1,3 if a.kind=='double_click' else 2):
+                down=make(q.kCGEventRightMouseDown if right else q.kCGEventLeftMouseDown,i)
+                up=make(q.kCGEventRightMouseUp if right else q.kCGEventLeftMouseUp,i)
+                if not unchanged():
+                    return 'Stopped. Target changed before the next press. Check for partial effects.'
+                post(down)
+                post(up)  # a delivered press must always have its matching release
+                if i==1 and a.kind=='double_click':time.sleep(.065)
+    source.log('input.sent',kind=a.kind)
+    return 'Delivered '+a.kind+'. Inspect the result. A first click may only activate a window.'

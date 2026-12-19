@@ -1,0 +1,247 @@
+"""One full-duplex WebRTC call. The API key is only used for the SDP exchange."""
+import asyncio, json, time, urllib.request, urllib.error, re
+from diagnostics import recorder
+from fractions import Fraction
+from aiortc import (RTCPeerConnection, RTCConfiguration, RTCSessionDescription,
+                    MediaStreamTrack, RTCRtpSender)
+from aiortc.mediastreams import MediaStreamError
+from av import AudioFrame, VideoFrame
+from providers import NoRedirect
+
+URL='https://api.openai.com/v1/live/sessions'
+
+class LiveError(Exception):
+    pass
+
+def exchange(key, session, sdp):
+    if not key or not key.isascii() or any(ord(c)<33 or ord(c)>126 for c in key):
+        raise LiveError("Enter an OpenAI project key.")
+    data=json.dumps(dict(session=session,transport=dict(type='webrtc',sdp=sdp))).encode()
+    request=urllib.request.Request(URL,data,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(request,timeout=12) as reply:
+            answer=json.loads(reply.read(256000))['transport']['sdp']
+            if not isinstance(answer,str) or not re.search(r'^m=video [1-9]',answer,re.M):
+                raise LiveError('Live did not accept video.')
+            return answer
+    except urllib.error.HTTPError as exc:
+        # Never log response text. Invalid-key errors may echo credentials.
+        with exc:
+            try: error=json.loads(exc.read(24000))['error']
+            except Exception: error={}
+        if not isinstance(error,dict): error={}
+        code=error.get('code')
+        param=error.get('param')
+        known={'session','session.model','session.delegation','session.delegation.responses',
+               'session.delegation.responses.model','session.delegation.responses.include_input_audio',
+               'session.delegation.responses.tools','transport.sdp','session.instructions'}
+        field=' · '+param if isinstance(param,str) and param in known else ''
+        code=code if isinstance(code,str) and re.fullmatch('[a-z_]{3,55}',code) and code!=key else ''
+        advice={400:'Session settings rejected.',401:'Check your API key.',403:'Check project access to GPT-Live.',429:'Check API credits and limits.'}
+        raise LiveError(f'OpenAI HTTP {exc.code} {code}{field} '+advice.get(exc.code,'')) from None
+    except (TimeoutError, OSError, ValueError, KeyError, TypeError):
+        raise LiveError('Could not establish a Live session. Check the network and API status.') from None
+
+class Track(MediaStreamTrack):
+    def __init__(self,call,kind):
+        super().__init__()
+        self.kind=kind
+        self.call=call
+        self.step=.02 if kind=='audio' else .2
+        self.next_at=None
+        self.pts=0
+
+    async def recv(self):
+        c=self.call
+        if self.next_at is None: self.next_at=time.monotonic()
+        await asyncio.sleep(max(0,self.next_at-time.monotonic()))
+        self.next_at=max(self.next_at+self.step,time.monotonic())
+        if c.stop.is_set() or self.readyState!='live': raise MediaStreamError
+        try:
+            if self.kind=='video':
+                image=await asyncio.to_thread(c.source.picture)
+                frame=VideoFrame.from_image(image)
+                rate=90000
+            else:
+                frame=AudioFrame(format='s16',layout='mono',samples=960)
+                frame.sample_rate=rate=48000
+                frame.planes[0].update(c.source.pcm())
+            if c.stop.is_set(): raise MediaStreamError
+            frame.pts=self.pts
+            frame.time_base=Fraction(1,rate)
+            self.pts+=round(rate*self.step)
+            c.count[self.kind]+=1
+            return frame
+        except MediaStreamError: raise
+        except Exception as e:
+            c.log('capture.error',track=self.kind,exc=e)
+            c.fail(str(e) if isinstance(e,LiveError) else self.kind+' capture stopped.')
+            raise MediaStreamError from None
+
+class Call:
+    def __init__(self,source,stop,report,limit=300):
+        self.source,self.stop,self.report,self.limit=source,stop,report,limit
+        self.log=recorder(report)
+        self.chars={'input':0,'output':0}
+        self.last_who=None
+        self.caption=''
+        self.delegation_id=None
+        self.seen_delegations=set()
+        self.count={'video':0,'audio':0,'received':0}
+        self.error=None
+        self.ready=False
+        self.closed=False
+        self.transcripts={'input':'','output':''}
+        self.work=set()
+        self.channel=None
+        self.deadline=0
+
+    def fail(self,message):
+        if not self.stop.is_set(): self.error=message
+        self.stop.set()
+
+    def send(self,obj):
+        if self.channel.readyState=='open':
+            self.channel.send(json.dumps(obj))
+        else:
+            self.log('channel.send_failed',reason='channel_closed')
+            self.fail('Live channel disconnected.')
+
+    def message(self,raw):
+        try:
+            e=json.loads(raw)
+            kind=e['type']
+            if kind=='session.closed':
+                self.log('session.closed',reason='stop_requested' if self.stop.is_set() else 'remote_closed')
+                self.closed=True
+                self.stop.set()
+                self.report('closed',True)
+                return
+            if self.stop.is_set(): return
+            if kind=='error' or kind=='session.error':
+                code=(e.get('error') or {}).get('code','')
+                self.log('api.error',code=code)
+                self.fail('Live API error '+(code if re.fullmatch('[a-z_]{2,64}',str(code)) else ''))
+            elif kind=='session.started' and not self.ready:
+                self.log('session.ready')
+                self.ready=True
+                self.source.connected()
+                self.report('status','Streaming')
+            elif self.ready and kind in ('session.input_transcript.delta','session.output_transcript.delta'):
+                who=kind.split('.')[1].split('_')[0]
+                if self.last_who!=who:
+                    self.log('transcript.start',kind=who,generation=getattr(self.source,'generation',0))
+                    self.caption=''
+                    if who=='input':self.report('output','')
+                    self.last_who=who
+                if who=='input' and e['delta'] and hasattr(self.source,'input_activity'):
+                    self.source.input_activity(time.monotonic())
+                self.chars[who]+=len(e['delta'])
+                self.transcripts[who]=(self.transcripts[who]+e['delta'])[-1800:]
+                self.caption=(self.caption+e['delta'])[-1800:]
+                self.report(who,self.caption)
+            elif self.ready and kind=='session.delegation.created':
+                delegation=(e.get('delegation') or {}).get('id')
+                if delegation:
+                    if delegation in self.seen_delegations:return
+                    self.seen_delegations.add(delegation)
+                self.delegation_id=delegation
+                if hasattr(self.source,'delegated'):self.source.delegated()
+                self.log('delegation.created',generation=getattr(self.source,'generation',0))
+            elif self.ready and kind=='response.event':
+                # A late event can have a previously unseen response ID. Never
+                # attach a superseded worker's first tool call to the new task.
+                owner=e.get('delegation_id')
+                if owner and self.delegation_id and owner!=self.delegation_id:
+                    self.log('delegation.stale',generation=getattr(self.source,'generation',0))
+                    return
+                self.source.backend(self,e['event'])
+        except Exception as exc:
+            self.log('api.event_error',exc=exc)
+            self.fail('Unexpected Live session event.')
+
+    async def drain(self,track):
+        try:
+            while not self.stop.is_set():
+                frame=await track.recv()
+                self.count['received']+=1
+                self.source.output(frame)
+        except MediaStreamError:
+            if not self.stop.is_set():
+                self.log('media.end',reason='audio_stopped')
+                self.fail('The incoming audio stream ended.')
+        except Exception as exc:
+            self.log('media.error',exc=exc)
+            self.fail('Audio output failed.')
+
+    async def run(self,key,offer=exchange):
+        # No external STUN service. The API supplies the remote candidates.
+        def unexpected(loop,context):
+            self.log('async.error',exc=context.get('exception'))
+        asyncio.get_running_loop().set_exception_handler(unexpected)
+        self.log('peer.start')
+        peer=RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        self.channel=ch=peer.createDataChannel('oai-events')
+        ch.on('message',self.message)
+        @ch.on('close')
+        def disconnected():
+            self.log('channel.closed',pending=not self.stop.is_set())
+            self.fail('Live channel disconnected.')
+        @peer.on('track')
+        def audio(track):
+            if track.kind=='audio': self.work.add(asyncio.create_task(self.drain(track)))
+        @peer.on('connectionstatechange')
+        def state():
+            self.log('peer.state',state=peer.connectionState)
+            if peer.connectionState in ('closed','failed','disconnected'):
+                self.fail('WebRTC disconnected. Check your network.')
+        try:
+            peer.addTrack(Track(self,'audio'))
+            video=peer.addTransceiver(Track(self,'video'),direction='sendonly')
+            video.setCodecPreferences([x for x in RTCRtpSender.getCapabilities('video').codecs
+                                       if x.mimeType.lower()=='video/h264'])
+            await peer.setLocalDescription(await peer.createOffer())
+            if self.stop.is_set(): return
+            self.report('status','Connecting to GPT-Live-1.2')
+            self.deadline=time.monotonic()+self.limit
+            self.log('api.connect')
+            answer=await asyncio.to_thread(offer,key,self.source.session(),peer.localDescription.sdp)
+            self.log('api.accepted')
+            del key
+            if self.stop.is_set(): return
+            await asyncio.wait_for(peer.setRemoteDescription(RTCSessionDescription(sdp=answer,type='answer')),8)
+            start=time.monotonic()
+            last=last_log=0
+            while not self.stop.is_set():
+                now=time.monotonic()
+                if now>=self.deadline:
+                    self.log('session.stop',reason='limit')
+                    break
+                if not self.ready and now-start>14:
+                    self.log('session.timeout',reason='no_start')
+                    self.fail('No session.started event. Check WebRTC access.')
+                if now-last_log>=5:
+                    last_log=now
+                    self.log('media.stats',**self.count,input_chars=self.chars['input'],output_chars=self.chars['output'],ready=self.ready)
+                if now-last>=1:
+                    last=now
+                    self.report('stats',(dict(self.count),int(self.deadline-now)))
+                await self.source.tick(self)
+                await asyncio.sleep(.04)
+        finally:
+            self.stop.set()
+            tasks=list(self.work)
+            self.log('session.ending',pending=len(tasks),input_chars=self.chars['input'],output_chars=self.chars['output'],**self.count)
+            for task in tasks: task.cancel()
+            if tasks: await asyncio.gather(*tasks,return_exceptions=True)
+            try:
+                self.source.close()
+                if not self.closed and self.ready and ch.readyState=='open':
+                    self.send({'type':'session.close'})
+                    for _ in range(50):
+                        if self.closed: break
+                        await asyncio.sleep(.05)
+            finally:
+                await peer.close()
+                self.log('peer.end',closed=self.closed,ready=self.ready,state='failed' if self.error else 'closed')
+        if self.error: raise LiveError(self.error)

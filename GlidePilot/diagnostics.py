@@ -1,0 +1,157 @@
+"""Local event journal. Only fixed labels, counters and code locations, never payloads."""
+import datetime, json, os, re, secrets, stat, sys, threading, time
+from pathlib import Path
+
+VERSION='0.11.2'
+DIRECTORY=Path.home()/'Library'/'Logs'/'GlidePilot'
+LIMIT=2*1024*1024
+KEEP=40
+SOURCES={'visual_loop','file_service','drag_control','accessible_controls','display_capture','display_map','window_index','workspace_control','calculator_math','direct_actions','calculator_input','app','diagnostics','desktop','voice_ui','live_api','live_desktop','live_probe',
+         'live_session','mac_actions','stream_panel','speech','providers','core',
+         'natural','safari_window','context_actions','chatgpt_cli','video_route'}
+EVENTS=set('''delegation.stale speech.interrupt file.index file.results file.error drag.route drag.release focus.retry intent.match intent.commit search.submitted controls.scan controls.change input.target window.settle speech.continued windows.scan windows.error window.attempt window.result keyboard.route action.view action.replan calculator.parse calculator.result calculator.read_error action.reused action.out_of_scope calculator.duplicate action.check action.exception action.plan action.result api.accepted api.connect api.error
+api.event_error app.exception async.error backend.interrupted backend.non_action
+backend.response capture.error channel.closed channel.send_failed delegation.created
+devices.error devices.ready devices.selected display.gap display.ready driver.error
+input.sending input.sent local.mic_error log.end log.start logs.open_error media.end
+media.error media.stats mic.closed mic.open mic.retry mic.stalled mic.stats peer.end peer.start
+peer.state permission.mic preflight.blocked reply.started review.request review.result
+session.closed session.ending session.error session.ready session.stop session.timeout
+speech.delta speech.stop speech.summary target.matched target.rejected task.exception
+task.finish task.state thread.exception tool.cancelled tool.duplicate tool.exception
+tool.received tool.returned tool.unsupported transcript.start ui.exception'''.split())
+TAGS=set('''mac_files file_find file_list file_info file_reveal file_open file_copy file_move file_rename file_create_folder file_trash stale missing denied conflict bad_ref bad_path not_folder not_app invalid_target trash_failed io_error open_failed mac_drag drag move_window wrong_window open_url end_sharing finish_task ack mute stop status search_field inspect_controls activate_control site focus_window close_window minimize_window zoom_window terminal window_ref verified ambiguous_window dialog unsupported_control unverified raise_window single shortcut global observed replan reveal_app observe app_mismatch dock frontmost menubar already_done spoken_math model_math unsupported_math missing_type_intent
+text_mismatch protected_app shortcut_mismatch return_mismatch outside_request in_progress app stream probe starting running finished stopped failed cancelled incomplete
+connecting connected new checking disconnected closed completed unknown error ready
+desktop mac_control youtube search play textedit note safari open_app click double_click
+right_click scroll point type key other calculator finder microphone display audio video
+approved declined expired interrupted backend api session response input output
+session_expired request_expired speech_changed no_speech turn_expired stop_requested
+speech_expired duplicate_step step_limit malformed invalid_action unauthorized
+wrong_app wrong_display no_display clipped covered changed_window unavailable no_window
+changed_focus changed_pixels stale_frame wrong_label outside_window secure_field
+ambiguous_app app_not_found activation_unverified app_active requested delivered
+target_unverified review_declined permission_denied no_key no_device user timeout
+audio_stopped video_stopped channel_closed transport_failed remote_closed no_start
+api_error invalid_event peer audio_output missing_audio missing_video rejected
+invalid_api_key insufficient_quota rate_limit_exceeded invalid_request_error
+server_error model_not_found invalid_value permission_denied unsupported_value
+http network view_only simulated ok blocked empty cancelled_by_speech
+action_interrupt response_failed response_cancelled response_incomplete
+limit numeric api_timeout session_rejected planning acting review question paused done observing capturing thinking'''.split())
+COUNTERS=set('''approximate destination_id web_areas headings fields matched_labels missed_hits partial speech replied control test display_id mic_index inputs displays rate width height audio video
+received silent overflows dropped underflows packets generation original age_ms elapsed_ms
+pending new_turn chars actions step seq left count status line active ready closed
+attempt delivered input_chars output_chars speech_changes tool_calls errors blocked
+reviews approved cancelled duplicate last_input_ms duration_ms delay_ms no_tools
+response_items response_calls had_speech active_turn has_key attempted remaining_ms
+source_ready matched listening'''.split())
+COUNTERS.update({'detail','size_bytes'})
+TAGS.update({'visual','magnify','task_blocked','stop_task','file_wait_download','download_pending','download_missing'})
+EVENTS.update({'visual.change','download.wait','download.ready'})
+ERRORS={
+    'Another window covers the click. Bring the target to the front.':'covered',
+    'Permission to control this app is missing.':'permission_denied',
+    'No visible target window. Bring it forward and try again.':'no_window',
+    'Window or display moved before input.':'changed_window',
+    'Foreground app changed; action blocked.':'changed_focus',
+    'The selected window changed.':'changed_window',
+    'No microphone data. Session ended. Reconnect the headset.':'missing_audio',
+    'No microphone packets. Check your input before starting.':'missing_audio',
+    'Display changed. Sharing ended.':'changed_window',
+    'Display capture failed. Check Screen Recording access and the display.':'missing_video',
+    'No active display.':'no_display',
+    'Selected display is unavailable.':'no_display',
+    'Microphone changed. Choose the headset again.':'no_device',
+    'Live did not accept video.':'session_rejected',
+    'Could not establish a Live session. Check the network and API status.':'network',
+}
+
+def noop(*args,**kwargs): pass
+
+def recorder(report):
+    return getattr(report,'diagnostic',noop)
+
+def classify(exc):
+    message=str(exc)
+    http=re.match(r'^OpenAI HTTP ([1-5]\d\d) ([a-z_]+)?',message)
+    if http: return dict(reason='http',status=int(http[1]),code=http[2] or 'unknown')
+    return dict(reason=ERRORS.get(message,'clipped' if type(exc).__name__=='ClippedWindow' else 'unknown'))
+
+class Journal:
+    def __init__(self,mode,directory=None,**fields):
+        self.folder=Path(directory or DIRECTORY)
+        self.lock=threading.Lock()
+        self.started=time.monotonic()
+        self.id=secrets.token_hex(6)
+        self.path=self.folder/(time.strftime('gp-%Y%m%d-%H%M%S-')+self.id+'.jsonl')
+        self.failed=False
+        self.counts=dict(errors=0,tool_calls=0,delivered=0,blocked=0,replans=0,reviews=0)
+        try:
+            self.folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+            st=self.folder.lstat()
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid(): raise PermissionError
+            self.folder.chmod(0o700)
+            paths=[]
+            for p in self.folder.glob('gp-*.jsonl'):
+                if not re.fullmatch(r'gp-\d{8}-\d{6}-[a-f0-9]{12}\.jsonl',p.name): continue
+                try:
+                    info=p.lstat()
+                    if stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid(): paths.append((info.st_mtime,p))
+                except OSError: pass
+            for i,(mtime,p) in enumerate(sorted(paths,reverse=True)):
+                if i>=KEEP-1 or mtime<time.time()-7*86400: p.unlink(missing_ok=True)
+            os.close(os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600))
+        except OSError: self.failed=True
+        self('log.start',mode=mode,**fields)
+
+    def __call__(self,event,*,exc=None,**values):
+        if self.failed: return
+        try:
+            with self.lock:
+                now=datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
+                row=dict(time=now,ms=int(1000*(time.monotonic()-self.started)),session=self.id,
+                         version=VERSION,event=event if event in EVENTS else 'unknown')
+                if exc is not None:
+                    self.counts['errors']+=1
+                    row['exception']=type(exc).__name__ if type(exc).__name__ in {
+                        'TypeError','PermissionError','OSError','ValueError','KeyError','RuntimeError','ConnectionResetError',
+                        'LiveError','TimeoutError','AttributeError','IndexError','Cancelled','ClippedWindow',
+                        'PortAudioError','TclError','JSONDecodeError','ConnectionError','URLError',
+                        'AssertionError','FileNotFoundError','CancelledError','MediaStreamError'} else 'other'
+                    tb=exc.__traceback__
+                    while tb:
+                        name=Path(tb.tb_frame.f_code.co_filename).stem
+                        if name in SOURCES: row.update(module=name,line=tb.tb_lineno)
+                        tb=tb.tb_next
+                    values={**classify(exc),**values}
+                for k,v in values.items():
+                    if k in COUNTERS and type(v) in (bool,int): row[k]=v
+                    if k in ('mode','reason','tool','kind','state','target','stage','code','result','track'):
+                        if k=='target' and v=='menu bar': v='menubar'
+                        row[k]=v if type(v)==str and v in TAGS else 'unknown'
+                if event=='tool.received': self.counts['tool_calls']+=1
+                if event=='action.replan': self.counts['replans']+=1
+                if event=='review.request': self.counts['reviews']+=1
+                if event=='action.result':
+                    if row.get('result') in ('delivered','verified'): self.counts['delivered']+=1
+                    if row.get('result')=='blocked': self.counts['blocked']+=1
+                if event=='log.end': row.update(self.counts)
+                data=(json.dumps(row,separators=(',',':'))+'\n').encode()
+                fd=os.open(self.path,os.O_WRONLY|os.O_APPEND|os.O_NOFOLLOW|os.O_NONBLOCK)
+                try:
+                    st=os.fstat(fd)
+                    if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_nlink!=1
+                            or st.st_mode & 0o077 or st.st_size+len(data)>LIMIT): raise OSError
+                    if os.write(fd,data)!=len(data): raise OSError
+                finally: os.close(fd)
+        except Exception: self.failed=True  # Never interfere with the stop control.
+
+def install(root,journal):
+    global current
+    current=journal
+    root.report_callback_exception=lambda cls,exc,tb:journal('ui.exception',exc=exc)
+    threading.excepthook=lambda args:journal('thread.exception',exc=args.exc_value)
+    sys.excepthook=lambda cls,exc,tb:journal('app.exception',exc=exc)
+
+current=noop
