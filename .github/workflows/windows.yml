@@ -20,7 +20,7 @@ jobs:
           cache: 'pip'
           cache-dependency-path: windows/requirements.lock
       - name: Install Windows dependencies
-        run: python -m pip install --only-binary=:all: -r windows/requirements.lock
+        run: 'python -m pip install --only-binary=:all: -r windows/requirements.lock'
       - name: Native and shared tests
         working-directory: GlidePilot
         run: |
