@@ -1,0 +1,32 @@
+name: Windows preview archive
+on:
+  push:
+    branches: [windows-11-preview]
+    paths: ['.github/workflows/windows-package.yml', 'windows/verify_release.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the public archive before launching
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $download = 'https://github.com/herbertstreicher/GlidePilot/releases/download/v0.11.3-windows-preview.1/GlidePilot-Windows-11-x64.zip'
+          curl.exe --fail --location --retry 3 --output package.zip $download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $actual = (Get-FileHash package.zip -Algorithm SHA256).Hash
+          if ($actual -ne '0f9906bff13af502b9830e439fba3355d25d28d25776192a717b7a928981b482') { throw 'Unexpected archive hash' }
+          New-Item -Path 'Portable test' -ItemType Directory
+          tar.exe -xf package.zip -C 'Portable test'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python windows/verify_release.py 'Portable test/GlidePilot'
