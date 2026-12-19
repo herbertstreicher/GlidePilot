@@ -1,6 +1,8 @@
 # GlidePilot
 
-**Control your Mac by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
+**Windows 11 x64 preview** · [Download the portable app](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-windows-preview.1) · [Windows setup and test guide](windows/README.md) · [Building both platforms](windows/BUILD.md)
+
+**Control your desktop by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
 
 Imagine you have a note on your laptop and a folder on a second display. You say *“Find the Blue Kite note, open it, then move it into Flight Archive.”* GlidePilot can search for the file, bring the right window forward and move the document. You can speak again to change direction. There is no wake word or display picker.
 

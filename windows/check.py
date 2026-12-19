@@ -40,6 +40,9 @@ def check():
             pilot.open_stream()
             window.update()
             panel=pilot.stream
+            window.deiconify()
+            window.update()
+            native.protect_window(window)
             assert panel and panel.stop is None and not panel.actions.get()
             panel.edit_preferences()
             panel.instructions.insert('1.0','Test words')

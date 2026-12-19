@@ -708,6 +708,9 @@ PROGRESS={'sequence':'Running steps…','keyboard':'Using the keyboard…','navi
           'activate_control':'Checking the control…','open_url':'Opening the site…','open_app':'Opening the app…',
           'type':'Checking where to type…','click':'Checking the target…'}
 
+if host.WINDOWS:
+    PROGRESS.update(file_reveal='Showing in File Explorer…',file_trash='Moving to Recycle Bin…')
+
 def status_text(outcome,reason,result):
     if outcome=='blocked':
         if result.startswith('File error '):return result.split('. ',1)[1]

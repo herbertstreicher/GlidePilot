@@ -59,11 +59,25 @@ with subprocess.Popen([sys.executable,'-I',__file__,'--child'],stdout=subprocess
         print('Verified pointer, text and Enter on a disposable edit control')
         fixture=threading.Event()
         cancel_at=time.monotonic()+12
-        inspect=s.controls.run(step('inspect_controls'),fixture,cancel_at)
-        assert inspect.startswith('Position') or inspect.startswith('Observed')
+        inspect=s.controls.run(dict(step('inspect_controls'),app=target.ref),fixture,cancel_at)
+        assert inspect.startswith('Observed'),inspect
         move=dict(step('move_window',x=500,y=500),app=target.ref)
         assert s.controls.run(move,fixture,cancel_at).startswith('Verified')
         assert s.controls.run(dict(step('minimize_window'),app=target.ref),fixture,cancel_at).startswith('Verified')
         print('Verified window move and minimize')
     finally:
         child.terminate()
+
+
+# Use a throwaway credential name only on this disposable Windows VM.
+import uuid
+from winpilot import settings
+settings.TARGET='GlidePilotTest/'+str(uuid.uuid4())
+try:
+    assert not settings.read_key()
+    settings.write_key('test-value')
+    assert settings.read_key()=='test-value'
+finally:
+    settings.write_key('')
+assert not settings.read_key()
+print('Verified save, read and removal of a synthetic Windows credential')

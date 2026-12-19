@@ -128,7 +128,10 @@ class WindowsDesktop:
     own_pid=os.getpid()
     separate_spaces=False
     displays=staticmethod(monitors)
-    send_pointer=staticmethod(events.pointer)
+    def send_pointer(self,action,pos,current):
+        hwnd=at(pos)
+        if not hwnd or pid(hwnd)==self.own_pid:return False
+        return events.pointer(action,pos,lambda:at(pos)==hwnd and current())
 
     def create_controls(self,source):
         from .controls import WindowsControls
@@ -162,12 +165,14 @@ class WindowsDesktop:
         return tuple(rows)
 
     def apps(self):
-        return list(dict.fromkeys((p,process_name(p)) for p,_,layer,_ in self.window_stack()
+        from .controls import app_name
+        return list(dict.fromkeys((p,app_name(p)) for p,_,layer,_ in self.window_stack()
                                   if p!=self.own_pid and layer==0))
 
     def foreground(self):
         owner=pid(gui.GetForegroundWindow())
-        return owner,process_name(owner) if owner else ''
+        from .controls import app_name
+        return owner,app_name(owner) if owner else ''
 
     def front_window(self,owner):
         hwnd=gui.GetForegroundWindow()
