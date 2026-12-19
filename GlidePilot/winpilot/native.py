@@ -9,6 +9,7 @@ import time
 
 from PIL import ImageGrab, Image, ImageDraw
 import win32api
+import pywintypes
 import win32con as wc
 import win32gui as gui
 import win32process
@@ -87,7 +88,7 @@ def at(pos):
 def focus_window(hwnd):
     if gui.IsIconic(hwnd):gui.ShowWindow(hwnd,wc.SW_RESTORE)
     try:gui.SetForegroundWindow(hwnd)
-    except gui.error:pass
+    except pywintypes.error:pass
     for _ in range(10):
         if gui.GetForegroundWindow()==hwnd:return True
         time.sleep(.04)
@@ -159,7 +160,7 @@ class WindowsDesktop:
                     if min(box[2:])>0:
                         layer=1 if gui.GetClassName(hwnd) in ('Shell_TrayWnd','Shell_SecondaryTrayWnd','Progman','WorkerW') else 0
                         rows.append((pid(hwnd),hwnd,layer,box))
-            except gui.error:pass # destroyed during enumeration
+            except pywintypes.error:pass # destroyed during enumeration
             return True
         gui.EnumWindows(collect,None)
         return tuple(rows)

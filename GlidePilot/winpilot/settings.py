@@ -1,6 +1,7 @@
 """Settings are per Windows user. Only the explicit Save key action writes a credential."""
 import winreg
 import win32cred
+import pywintypes
 
 TARGET = 'GlidePilot/OpenAI'
 
@@ -23,7 +24,7 @@ def read_key():
     try:
         item = win32cred.CredRead(TARGET, win32cred.CRED_TYPE_GENERIC)
         return item['CredentialBlob'].decode('utf-16-le')
-    except (win32cred.error, UnicodeError):
+    except (pywintypes.error, UnicodeError):
         return ''
 
 
@@ -31,7 +32,7 @@ def write_key(value):
     if not value:
         try:
             win32cred.CredDelete(TARGET, win32cred.CRED_TYPE_GENERIC, 0)
-        except win32cred.error as exc:
+        except pywintypes.error as exc:
             if exc.winerror != 1168:
                 raise
         return

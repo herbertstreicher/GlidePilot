@@ -77,6 +77,7 @@ def bundle(work,weights,notices,media):
                 if not p.is_file() or p.name=='.DS_Store' or p.suffix in ('.pdb','.pyc','.obj','.o','.lib'):continue
                 if base!=stage and rel.parts[0] in ('bin','Scripts'):continue
                 if '__pycache__' in rel.parts:continue
+                if base==stage and rel.parts[:3]==("python","Lib","site-packages"):continue
                 if base==stage and rel.parts[:2] in (('python','Scripts'),('python','include'),('python','libs')):continue
                 if p.is_symlink() or p.suffix in ('.key','.log','.env','.jsonl','.pem') or p.name=='custom-instructions.txt':
                     raise ValueError('Unexpected private file '+str(rel))
