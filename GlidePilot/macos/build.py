@@ -35,7 +35,7 @@ def build(runtime, dest, compiler):
     data = dict(CFBundleName="GlidePilot", CFBundleDisplayName="GlidePilot 0.11.3",
                 CFBundleExecutable="GlidePilot", CFBundlePackageType="APPL",
                 CFBundleIconFile="GlidePilot.icns", CFBundleIdentifier="local.glidepilot.optic",
-                CFBundleShortVersionString="0.11.3", CFBundleVersion="39", NSHighResolutionCapable=True,
+                CFBundleShortVersionString="0.11.3", CFBundleVersion="40", NSHighResolutionCapable=True,
                 LSMinimumSystemVersion="14.0",
                 NSMicrophoneUsageDescription="Use local voice recognition or send microphone audio to OpenAI when you explicitly start Stream.",
                 NSScreenCaptureUsageDescription="Share target window images, or all active displays while streaming to OpenAI.")

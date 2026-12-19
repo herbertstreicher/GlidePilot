@@ -123,7 +123,25 @@ def selected_crop(scope,args,generation,previous):
     return None
 
 
-def snapshot(source, args, generation, previous=None):
+def same_view(a,b):
+    # A thresholded pixel count alone can miss a small label or focus change.
+    if (a.generation,a.crop,a.rows,a.keyboard)!=(b.generation,b.crop,b.rows,b.keyboard):
+        return False
+    def equal(x,y):
+        return x.size==y.size and ImageChops.difference(x,y).getbbox() is None
+    return (equal(a.pixels,b.pixels) and (not a.crop or equal(a.render(),b.render())))
+
+
+def window_crop(scope,keyboard):
+    if not keyboard or not keyboard[1]:
+        return None
+    x,y,w,h=scope.normalized(keyboard[1][1])
+    if x<0 or y<0 or x+w>1000 or y+h>1000 or min(w,h)<1 or w*h>700000:
+        return None
+    return x,y,w,h
+
+
+def snapshot(source, args, generation, previous=None, *, focus_window=False):
     """Capture after input. A later video frame cannot replace the basis of a click."""
     from display_capture import DesktopCapture
     d=source.driver
@@ -134,11 +152,14 @@ def snapshot(source, args, generation, previous=None):
         return source.screen.get(),None
     rows=stack(d)
     keyboard=focus(d)
+    if focus_window:
+        crop=window_crop(source.did,keyboard)
     image,detail=capture()
     after=stack(d)
     if rows!=after or keyboard!=focus(d):
         rows=after
         keyboard=focus(d)
+        if focus_window:crop=None
         image,detail=capture()
     return View(generation,image,rows,keyboard,crop,detail)
 
@@ -194,6 +215,7 @@ def mouse(source,a,valid,same_patch,ax_context,expected=None):
         time.sleep(.045)
         if a.kind=='scroll':
             if not unchanged():return 'Covered or changed after hover. Look again.'
+            if not valid():return 'Cancelled.'
             post(q.CGEventCreateScrollWheelEvent(None,q.kCGScrollEventUnitLine,1,a.delta))
         else:
             for i in range(1,3 if a.kind=='double_click' else 2):
@@ -201,6 +223,7 @@ def mouse(source,a,valid,same_patch,ax_context,expected=None):
                 up=make(q.kCGEventRightMouseUp if right else q.kCGEventLeftMouseUp,i)
                 if not unchanged():
                     return 'Stopped. Target changed before the next press. Check for partial effects.'
+                if not valid():return 'Cancelled.'
                 post(down)
                 post(up)  # a delivered press must always have its matching release
                 if i==1 and a.kind=='double_click':time.sleep(.065)

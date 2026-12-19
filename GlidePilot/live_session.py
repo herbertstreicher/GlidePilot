@@ -5,13 +5,14 @@ import time
 import os
 from providers import CHATGPT_ROUTE
 from natural import clean,understand,route
+import navigation
 
 DIRECTION=re.compile(r"^(?:play|watch|put on|find|search|scroll|go|show|open|close|read|describe|select|click|type|write|enter|fill|make|check|summari[sz]e|explain|move|change|switch|navigate|look|tell|choose|highlight|point|press|bring|take|zoom|edit|add|create|insert|replace|remove|sort|filter|compare|go back|what|where|which|how|why|who|when|can|could|let's|i want|i need)\b")
 FOLLOW=re.compile(r"^(?:the |that |this |those |these |no[, ]|instead |actually |other |next\b|previous\b|first\b|second\b|third\b|last\b|more\b|less\b|further\b|a bit\b|again\b|back\b|up\b|down\b|left\b|right\b|now |and )")
 def useful(text,recent=False):
     t=clean(text)
     if not t or len(t)>600 or re.search(r"^(?:never|don't|do not|ignore|nothing|cancel|stop)\b",t): return False
-    return bool(DIRECTION.match(t) or (recent and FOLLOW.match(t)))
+    return bool(navigation.exact(text) or DIRECTION.match(t) or (recent and FOLLOW.match(t)))
 
 class Session:
     def __init__(self,voice):

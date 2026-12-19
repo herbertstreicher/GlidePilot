@@ -165,8 +165,9 @@ def operate(s,index,args,valid,matches,snapshot,cancel):
     query=args['text'].strip()
     w=index.resolve(args['app'],matches)
     if not w:return 'Position does not identify a current window. Observe again.'
+    if not d.input_allowed(w.pid):return 'No action authorized.'
     def active():
-        return d.foreground()[0]==w.pid and d.front_window(w.pid)==(w.wid,w.box)
+        return d.input_allowed(w.pid) and d.foreground()[0]==w.pid and d.front_window(w.pid)==(w.wid,w.box)
     if not active():
         if not act:return 'Bring the intended window forward using focus_window.'
         result=index.perform('focus_window',w.ref,matches,valid)

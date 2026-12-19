@@ -1,4 +1,4 @@
-"""Legacy non-streaming command mode only."""
+"""Classify speech boundaries. Live captions can inhibit but never authorize input."""
 import re, unicodedata
 
 

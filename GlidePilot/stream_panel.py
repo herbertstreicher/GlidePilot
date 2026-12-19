@@ -22,6 +22,7 @@ class StreamPanel:
         self.p=pilot
         self.log=diagnostics.current
         self.stop=self.source=None
+        self.local=False
         self.events=queue.SimpleQueue()
         self.actions=tk.BooleanVar(value=False)
         self.unlimited=tk.BooleanVar(value=timer_preference())
@@ -88,6 +89,7 @@ class StreamPanel:
         self.session_menu.add_checkbutton(label='No time limit', variable=self.unlimited, command=self.save_time_limit)
         self.session_menu.add_command(label='Settings',command=self.preferences,accelerator='Command-,')
         self.session_menu.add_separator()
+        self.session_menu.add_command(label='Start Local Navigation',command=lambda:self.start(False,local=True))
         self.session_menu.add_command(label='All displays included',state='disabled')
         root.configure(menu=self.menu)
         seq='<Command-Shift-Return>'
@@ -173,7 +175,7 @@ class StreamPanel:
         page.focus_set()
         self.session_menu.entryconfigure(0,state='normal' if page is self.home and self.stop is None else 'disabled')
         self.session_menu.entryconfigure(1,state='normal' if self.stop is not None else 'disabled')
-        for idx in (3,4,5):
+        for idx in (3,4,5,7):
             self.session_menu.entryconfigure(idx,state='disabled' if self.stop is not None else 'normal')
         if page is self.home: self.hint()
         if page is self.settings:
@@ -265,6 +267,8 @@ class StreamPanel:
             self.elapsed=not self.testing and self.unlimited.get()
             mode='Live control' if self.actions.get() else 'View only'
             self.details.configure(text='Generated media only' if self.testing else mode+(' · No time limit · API billing' if self.elapsed else ' · 5 min limit'))
+            if self.local:
+                self.details.configure(text='On-device only · No API billing')
             self.stop_btn.effect(text='End test' if self.testing else 'End & mute')
             self.switch(self.live)
         else:
@@ -299,15 +303,20 @@ class StreamPanel:
         else:
             self.events.put(('mic_grant',not self.permission_needed()))
 
-    def start(self,test):
+    def start(self,test,*,local=False):
         if self.stop: return
-        key=self.key.get().strip()
-        log=self.log=diagnostics.Journal('probe' if test else 'stream',control=self.actions.get(),test=test)
+        if local and (test or not self.actions.get()):
+            self.switch(self.home)
+            self.notice_text('Enable Control my Mac for local navigation.',True)
+            return
+        self.local=local
+        key='' if local else self.key.get().strip()
+        log=self.log=diagnostics.Journal('local' if local else 'probe' if test else 'stream',control=self.actions.get(),test=test)
         self.logstate.configure(text='Local log  ·  '+log.id,fg='#8fb3d1')
         def reject(reason):
             log('preflight.blocked',reason=reason)
             log('log.end',state='blocked')
-        if not key:
+        if not key and not local:
             reject('no_key')
             self.switch(self.settings)
             self.key_note.configure(text='Enter your OpenAI project API key.',fg=WARN)
@@ -342,6 +351,8 @@ class StreamPanel:
         if not test:
             try:
                 driver=self.p.mac_driver()
+                if local and not driver.input_allowed():
+                    raise LiveError('Local navigation needs Mac control permission.')
                 did=DesktopMap(driver.displays())
                 mic=self.inputs[self.mic.current()]
                 log('devices.selected',displays=len(did.layout),mic_index=int(mic[0]))
@@ -360,8 +371,14 @@ class StreamPanel:
                     check(key,report,self.stop)
                 else:
                     try:
-                        self.source.prepare()
-                        if not self.stop.is_set(): asyncio.run(Call(self.source,self.stop,report,limit=limit).run(key))
+                        if local:
+                            from local_navigation import LocalNavigation, load_decoder
+                            report('status','Loading local speech…')
+                            decoder=load_decoder()
+                        if not self.stop.is_set():self.source.prepare()
+                        if not self.stop.is_set():
+                            if local:asyncio.run(LocalNavigation(self.source,limit).run(decoder))
+                            else:asyncio.run(Call(self.source,self.stop,report,limit=limit).run(key))
                     finally: self.source.close()
             except Exception as exc:
                 log('session.error',exc=exc)
@@ -390,7 +407,7 @@ class StreamPanel:
             if k=='status' and self.stop and not self.stop.is_set():
                 title='Testing API' if self.testing else 'Listening' if v=='Streaming' else v
                 self.state.configure(text=title)
-                if title in ('Listening','Working'): self.level.place(x=WIDTH-PAD-100,y=77)
+                if title in ('Listening','Working','Local navigation'): self.level.place(x=WIDTH-PAD-100,y=77)
                 else: self.level.place_forget()
             if k=='stats':
                 _,seconds=v

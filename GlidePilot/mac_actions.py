@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json,os,re,time
 import accessible_controls as semantic
+import navigation
 import visual_loop as visual
 from workspace_control import system_key, raise_window, foreground_frame, surface_action, reveal_app, view_context
 from control_names import norm
@@ -15,17 +16,17 @@ from window_index import WindowIndex,OPS
 from display_map import DesktopMap,stable,allows,bounds_for,pointer
 
 TASK_ENDS=('finish_task','task_blocked','stop_task','end_sharing')
-KINDS=(*TASK_ENDS,'magnify','open_url',*OPS,*semantic.KINDS,'raise_window','move_window','observe','reveal_app','open_app','click','double_click','right_click','scroll','point','type','key')
+KINDS=(*TASK_ENDS,'navigate','scroll_run','magnify','open_url',*OPS,*semantic.KINDS,'raise_window','move_window','observe','reveal_app','open_app','click','double_click','right_click','scroll','point','type','key')
 PROPS={
-    'kind':{'type':'string','enum':[k for k in KINDS if k not in (*semantic.KINDS,'zoom_window','raise_window')]},
+    'kind':{'type':'string','enum':[k for k in KINDS if k not in ('zoom_window','raise_window')]},
     'app':{'type':'string','description':'Screen for pointer coordinates on the whole desktop. Detail only for coordinates relative to the latest magnified image. Frontmost for keys, typing, observe, magnify and task status. For window operations use @ref from observe. For open_app or reveal_app use an app name. Dock, Desktop or Menu Bar are also available.'},
-    'text':{'type':'string','description':'Verbatim text for type. One chord like cmd+n for key. Absolute HTTPS URL for open_url. Brief visible evidence for finish_task or obstacle for task_blocked (140 characters). Empty otherwise.'},
+    'text':{'type':'string','description':'Verbatim text for type. One chord like cmd+n for key. Absolute HTTPS URL for open_url. Brief visible evidence for finish_task or obstacle for task_blocked (140 characters). For inspect_controls use a label filter or empty, activate_control an exact label, search_field a query. For navigate use 1-4 comma-separated steps without spaces after commas from: '+', '.join(navigation.COMMANDS)+'. For scroll_run use slow, normal or fast. Empty otherwise.'},
     'x':{'type':'integer','description':'Horizontal position across the selected image (Screen or Detail), left 0 to right 1000. Also used for magnify and move_window. Zero when unused.'},
     'y':{'type':'integer','description':'Vertical position from selected image top 0 to bottom 1000. Also used for magnify and move_window. Zero when unused.'},
-    'delta':{'type':'integer','description':'Scroll lines from -6 down to +6 up. Otherwise 0.'},
+    'delta':{'type':'integer','description':'Scroll or scroll_run lines per step from -6 down to +6 up. Otherwise 0.'},
 }
 MAC_TOOL={'name':'mac_control','type':'function','strict':True,
-          'description':'Observe and operate the Mac. Use finish_task only after confirming the goal, task_blocked only for a real blocker, stop_task on a stop request, end_sharing to disconnect and mute. Use Frontmost for these. One action per call.',
+          'description':'Observe and operate the Mac. Use finish_task only after confirming the goal, task_blocked only for a real blocker, stop_task on a stop request, end_sharing to disconnect and mute. Use Frontmost for these. One action per call. navigate runs bounded navigation in the front window. scroll_run repeats up to 12 times at a visible front window point.',
           'parameters':{'type':'object','properties':PROPS,'required':list(PROPS),'additionalProperties':False}}
 
 def key_name(text):
@@ -44,6 +45,9 @@ def validate(a):
     for k in ('x','y','delta'):
         if type(a[k])!=int: raise ValueError
     k=a['kind']
+    if k in ('navigate','scroll_run'):
+        navigation.validate(a)
+        return parse_action(json.dumps(dict(kind='observe',reason=a['reason'],risk=a['risk'])))
     if k=='magnify':
         if a['text'] or a['delta'] or not (0<=a['x']<=1000 and 0<=a['y']<=1000): raise ValueError
         return parse_action(json.dumps(dict(kind='observe',reason=a['reason'],risk=a['risk'])))
@@ -132,9 +136,10 @@ def open_app(driver,name,cancel,check):
             if info.get('LSUIElement') or info.get('LSBackgroundOnly'):
                 return 'Requested launch of a background utility. Inspect the display for its controls. Do not assume it is a window.'
         except (OSError,ValueError,plistlib.InvalidFileException): pass
-    for _ in range(24):
-        if cancel.wait(.1): break
+    for poll in range(25):
+        if cancel.is_set() or not check():return 'Cancelled.'
         if matches(driver.foreground()[1],name): return 'Active app: '+name+'. Wait for its window before using controls.'
+        if poll < 24 and cancel.wait(.1): break
     return 'Activation requested but focus is unverified. Inspect the new display before replanning.'
 
 def snapshot(driver,did,expected,log=None):
@@ -190,10 +195,12 @@ class Controls:
             if isinstance(args,dict) and args.get('kind')=='key':
                 return 'Invalid key. Use one key like enter, tab or escape or one chord such as cmd+a in text. Set x, y and delta to 0.'
             return 'Invalid Mac action. No input sent.'
-        def valid(): return not cancel.is_set() and not s.stop.is_set() and time.monotonic()<deadline and (not isinstance(s.did,DesktopMap) or stable(s.did,d.displays()))
+        def valid(): return s.actions and not s.closed and not cancel.is_set() and not s.stop.is_set() and time.monotonic()<deadline and (not isinstance(s.did,DesktopMap) or stable(s.did,d.displays()))
         app=args['app']
         if not s.actions: return 'No action authorized.'
         if not valid(): return 'Cancelled.'
+        if args['kind'] in ('navigate','scroll_run'):
+            return navigation.run(self,args,cancel,deadline,valid)
         if args['kind']=='open_url':
             import subprocess
             if not valid():return 'Cancelled.'

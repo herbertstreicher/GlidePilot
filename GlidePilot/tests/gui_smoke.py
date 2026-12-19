@@ -93,8 +93,13 @@ def run():
                 assert not hasattr(panel.display,'current')
             assert panel.win is root and not app.compact_panel.winfo_ismapped() and not app.body.winfo_ismapped()
             assert panel.home.winfo_ismapped() and not panel.settings.winfo_ismapped()
+            panel.session_menu.invoke('Start Local Navigation')
+            assert panel.stop is None and 'Control my Mac' in panel.notice
             panel.tools.invoke()
             assert panel.actions.get()
+            with patch.object(panel,'start') as launch:
+                panel.session_menu.invoke('Start Local Navigation')
+                launch.assert_called_once_with(False,local=True)
             panel.tools.invoke()
             panel.gear.invoke()
             root.update()

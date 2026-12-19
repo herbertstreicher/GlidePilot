@@ -1,6 +1,7 @@
 """GlidePilot native desktop supervisor. All widget operations are on Tk's main thread."""
 from __future__ import annotations
 import io, json, os, platform, queue, threading, time, tkinter as tk
+import navigation
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageTk
@@ -439,6 +440,15 @@ class Pilot:
                     label=f"Across {count} displays" if count>1 else label+" display"
                     self.frame_note.configure(text=f"{label}  ·  {data.target_name}  ·  Front window only")
                 self.draw_preview();self.set_status("THINKING")
+                # Completed requests only. Keep the proposal, review, recapture,
+                # focus, credential, interruption and delivery checks unchanged.
+                self.local_step=None
+                if self.driver is not self.demo and self.step==0 and not self.correction and self.route.get()==CHATGPT_ROUTE:
+                    self.local_step=navigation.proposal(navigation.exact(self.goal),data.target_name)
+                    if self.local_step:
+                        self.total+=1
+                        self.events.put((run,'proposal',(self.local_step,0.0)))
+                        continue
                 prompt=build_prompt(self.goal,self.history,data.size,self.correction,data.target_name)
                 config=self.config;stop=self.stop;step=self.step;photo=data.jpeg
                 self.total+=1
@@ -482,6 +492,9 @@ class Pilot:
                         self.target_label.set("Target  ·  No window selected")
                         self.finish("STOPPED","The foreground app changed after the action. Choose a target before continuing.")
                         continue
+                    if a is self.local_step:
+                        self.finish("DONE","Navigation input delivered. Check the result.")
+                        continue
                 self.set_pending(None);self.frame=None;self.schedule_observe(250)
         self.root.after(50,self.poll)
     def start(self,*,voice_confirmed=False):
@@ -517,6 +530,7 @@ class Pilot:
             return
         self.run_id+=1;self.stop=threading.Event();self.active=True;self.answering=False;self.step=0;self.total=0
         self.settings_btn.configure(state="disabled");self.continuous=live or self.auto.get();self.auto_control.configure(state="disabled")
+        self.local_step=None
         self.goal=goal;self.correction="";self.history=[];self.run_started=time.monotonic();self.frame=None
         if live:
             prior=self.speech.live.last

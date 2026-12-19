@@ -56,7 +56,8 @@ class Visual(unittest.IsolatedAsyncioTestCase):
         tools=config(True)['delegation']['responses']['tools']
         kinds=tools[0]['parameters']['properties']['kind']['enum']
         self.assertIn('magnify',kinds)
-        self.assertTrue(set(['inspect_controls','search_field','activate_control','zoom_window']).isdisjoint(kinds))
+        self.assertTrue({'inspect_controls','search_field','activate_control','navigate','scroll_run'} <= set(kinds))
+        self.assertTrue({'zoom_window','raise_window'}.isdisjoint(kinds))
         self.assertNotIn('delegation.responses',config(False)['delegation'])
     async def test_coordinate_click_both_displays_without_labels(self):
         await self.step('observe')

@@ -11,7 +11,7 @@ KEYS = {
     "enter", "tab", "escape", "backspace", "delete", "space", "up", "down",
     "left", "right", "home", "end", "pageup", "pagedown",
     *[chr(x) for x in range(ord("a"), ord("z")+1)],
-    *[str(x) for x in range(10)], "plus", "minus", "comma", "period", "slash",
+    *[str(x) for x in range(10)], "plus", "minus", "leftbracket", "rightbracket", "comma", "period", "slash",
 }
 MODIFIERS = {"cmd", "shift", "ctrl", "option"}
 RISKS = {"routine", "confirm"}

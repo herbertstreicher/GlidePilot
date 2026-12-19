@@ -49,6 +49,10 @@ source_ready matched listening'''.split())
 COUNTERS.update({'detail','size_bytes'})
 TAGS.update({'visual','magnify','task_blocked','stop_task','file_wait_download','download_pending','download_missing'})
 COUNTERS.add('audio_code')
+SOURCES.update({'navigation','local_navigation'})
+TAGS.update({'local','navigate','scroll_run'})
+EVENTS.update({'navigation.first_input','navigation.first_tool','navigation.gap','navigation.end',
+               'audio.quiet','model.fallback','visual.reused'})
 EVENTS.update({'mic.open_failed','visual.change','download.wait','download.ready'})
 ERRORS={
     'Another window covers the click. Bring the target to the front.':'covered',

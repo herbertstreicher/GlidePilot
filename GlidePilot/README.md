@@ -2,11 +2,39 @@
 
 > [Download the Mac app or run from source](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
+## Local navigation
+
+In this checkout, enable **Control my Mac** and choose **Session → Start Local Navigation**. Wait for the local navigation status. This opens the selected microphone, checks display access and requires full Mac control permission. Local Navigation processes speech and screen images on the Mac without a Live session, API key or API charge. Anyone nearby can issue commands. The five-minute default and **No time limit** setting apply.
+
+Use one complete phrase at a time. Keep the intended window in front while speaking. If GlidePilot itself has focus, start by naming an app.
+
+| Say | Effect |
+| --- | --- |
+| “Open Safari” or “Switch to Outlook” | Activate or launch Safari, Finder, Mail, Notes, Outlook, Chrome, Text Edit, Calendar, Preview or Messages |
+| “Scroll down” or “Scroll up” | Scroll five lines near the middle of the front window |
+| “Page down”, “Page up”, “Go to the top” or “Go to the bottom” | Send Page Down, Page Up, Home or End |
+| “Next tab”, “Previous tab”, “Go back” or “Go forward” | Send a browser shortcut in Safari, Chrome, Firefox, Edge or Brave |
+| “Keep scrolling”, “Keep scrolling down” or “Keep scrolling up” | Run up to 12 guarded scrolls of four lines each |
+| “Slower” or “Faster” while scrolling | Interrupt the run and start a bounded run at the new pace if the same window remains in front |
+| “Stop” or “Mute” | Stop current work or end the local session, respectively |
+
+New speech interrupts a local run at speech onset. Recognition uses complete English phrases. A gap in the audio discards the phrase. Check the result if input was already in progress. **End & mute** and Escape with the panel focused stop locally even if speech recognition fails. For other requests, end the session and choose **Start sharing**. Unrecognized phrases never trigger an automatic cloud handoff.
+
+Local navigation needs the optional English weights under `speech_model/`. A source checkout missing the weights also checks the standard installed GlidePilot bundle in Applications, using only model data matching the repository's SHA-256 manifest and token file. Live sharing still works without these weights. In the older ChatGPT screenshot workflow, exact single navigation requests can also skip model planning. Existing review, target checks and recapture still apply.
+
 ## Live Mac control
 
 Open **GlidePilot Start.app** to load the saved key. It starts muted. Choose your microphone, enable **Control my Mac** for actions and select **Start sharing**. With GlidePilot in front, Shift–Command–A toggles control and Shift–Command–Return starts sharing. **End & mute** disconnects the stream. Escape works when the panel has focus. While muted the app cannot hear you.
 
 During a paid session GPT-Live-1.2 receives the microphone and video of every active display, including private material that is visible on those screens. Its delegated OpenAI action model receives screen images and window geometry. Nearby speech can trigger actions in any app without a local confirmation prompt. Spoken output stays off. **Settings → Test API** uses synthetic media and simulated controls. It still makes a paid call.
+
+### Faster Live navigation
+
+The Live model still authorizes actions through structured calls. Captions cannot directly issue input. The action model can use `navigate` for one to four explicit steps such as `page down,page down` in a single front window. It can also use `scroll_run` for up to 12 repetitions at a checked location. Each scroll remains limited to six lines in either direction. The three pace settings add 120, 280 or 550 ms between steps. Focus, display, target, permissions, remaining time and cancellation are checked during the sequence. Partial effects are possible. A blocked step ends the sequence. The model gets the final view and must check the result before claiming success.
+
+Live can inspect visible macOS Accessibility controls, activate a uniquely identified control, or enter and verify a search query. This can send visible labels, roles, states and positions to OpenAI. The search tool checks the field and compares the entered value locally before pressing Return. Ambiguous or unavailable controls still have the visual workflow. Do not retry uncertain effects blindly.
+
+After a verified window focus or app activation, GlidePilot can send the focused region. Observe returns to the full desktop. An identical repeat observation can use a text reference to the previous image after fresh capture and exact comparison of images, focus, crop and window stack. Input checks still use local pixels. Keyboard and verified operations avoid an extra settling delay. Other operations can proceed to a fresh capture when a new video frame arrives, with a bounded wait. Audio requests lower latency on the first attempt and uses conservative buffering for recovery.
 
 ### Session duration
 
@@ -28,7 +56,7 @@ The driver reports failed actions. The model decides when to recover or finish. 
 
 ### Interruption handling in 0.11.3
 
-Microphone volume never controls input. When a new transcript event arrives after a gap of at least 1.25 seconds, the driver cuts off the earlier worker and its queued actions. A completed task cannot be automatically restarted on the same speech turn. The driver uses event timing only. When speech interrupts a tool call, GlidePilot reports the cancellation to Live immediately. Live can then decide whether to continue with a fresh request. Late results from the interrupted task are discarded. If another action arrives for a completed task, the driver reports its cancellation so Live can handle the next request. A pause inside a request can interrupt it. Sound or recognition delays and overlapping speech can still affect this. **End & mute** remains the immediate local stop.
+Microphone volume never controls input. When a new transcript event arrives after a gap of at least 1.25 seconds, the driver cuts off the earlier worker and its queued actions. A completed task cannot be automatically restarted on the same speech turn. New input also interrupts a navigation sequence within that gap. Stop-like transcript fragments can cancel work immediately. Only timing and interruption flags reach the action driver. A clear continuation can carry forward a short-lived hint about the prior zoom region if keyboard focus still matches. No old image authorizes input after a new delegation. When speech interrupts a tool call, GlidePilot reports the cancellation to Live immediately. Live can then decide whether to continue with a fresh request. Late results from the interrupted task are discarded. If another action arrives for a completed task, the driver reports its cancellation so Live can handle the next request. A pause inside a request can interrupt it. Sound or recognition delays and overlapping speech can still affect this. **End & mute** remains the immediate local stop.
 
 ### Local files and applications in 0.11.3
 
@@ -65,6 +93,24 @@ Each press of **Start sharing** or **Settings → Test API** creates a local JSO
 - Check `preflight.blocked`, `session.error`, `api.error`, `mic.stats` and `media.stats` for permissions, network problems and gaps in audio or video. Packet and frame counts describe local activity. They cannot prove the server received every packet.
 - Follow `delegation.created`, `tool.received`, `action.plan` and `action.result`. The sequence number links each tool call to its result. The log omits the words of your request, keystrokes, URLs, images, audio and window titles.
 - A delivered click means macOS received input. It does not establish that the task succeeded. A failed target check is returned to the model, which can choose a different step.
+
+### Measuring navigation
+
+The journal records `audio.quiet` after about 240 ms below a volume threshold. Subtract `delay_ms` from its timestamp for an approximate last loud packet. Noise and quiet speech can skew this estimate. It never controls actions. `last_input_ms` on `delegation.created` measures time since the latest incoming speech fragment. `navigation.first_tool`, `navigation.first_input` and `navigation.end` measure from delegation to the first tool, first posted input and terminal task call. Local first-input timing starts at final recognition. Application launches may have no posted input event. `navigation.gap` includes transport, remote processing and any other delay until the next call. These events cannot prove visible success.
+
+Run the following from the GlidePilot source subdirectory, replacing the journal filenames with your samples.
+
+```sh
+python navigation_timings.py baseline.jsonl candidate.jsonl
+python -m unittest discover -s tests -p test_navigation.py
+PYTHONPATH=. python tests/navigation_speech.py
+```
+
+The first command reports aggregates per file without printing session content. The speech check requires the optional model and macOS Samantha. It uses synthesized audio with no microphone or desktop input. Final decode time excludes speaking, endpoint detection and input delivery.
+
+For a controlled model comparison, leave `GLIDEPILOT_ACTION_MODEL` unset for the default `gpt-6-luna`. For a second source launch, set it to a compatible GPT action model available to your project. Live still uses `gpt-live-1.2`. Only an explicit missing-model rejection during negotiation retries the default once. Exclude runs with `model.fallback` from a comparison. No retry occurs for a timeout or a live task. Live tests cost money and share all displays.
+
+Repeat the same disposable browsing tasks under each setting with the same windows and microphone. Compare first input, inter-call medians, tool and inspection counts, and task time. Separately check successful outcomes, wrong targets, interruptions and retries. A model-reported finish is not independent verification.
 
 The following sections describe separate older snapshot and local voice workflows available under Settings. They do not handle Live API control.
 

@@ -1,6 +1,7 @@
 """One full-duplex WebRTC call. The API key is only used for the SDP exchange."""
 import asyncio, json, time, urllib.request, urllib.error, re
 from diagnostics import recorder
+from intent import boundary
 from fractions import Fraction
 from aiortc import (RTCPeerConnection, RTCConfiguration, RTCSessionDescription,
                     MediaStreamTrack, RTCRtpSender)
@@ -95,6 +96,7 @@ class Call:
         self.chars={'input':0,'output':0}
         self.last_who=None
         self.caption=''
+        self.input_tail=''
         self.delegation_id=None
         self.seen_delegations=set()
         self.count={'video':0,'audio':0,'received':0}
@@ -155,7 +157,18 @@ class Call:
                     if who=='input':self.report('output','')
                     self.last_who=who
                 if who=='input' and e['delta'] and hasattr(self.source,'input_activity'):
-                    self.source.input_activity(time.monotonic())
+                    now=time.monotonic()
+                    last=getattr(self.source,'last_input',None)
+                    if last is None or now-last>=1.25:
+                        self.input_tail=''
+                    delta=e['delta']
+                    self.input_tail=(self.input_tail+delta)[-120:]
+                    # Only signals cross this boundary. A caption can inhibit
+                    # input, never issue a command, resume, or end a session.
+                    halt=(any(boundary(t) in ('stop','mute') for t in (delta,self.input_tail))
+                          or bool(re.search(r'\b(?:stop|cancel|pause|mute)\s*[.!]?$',self.input_tail,re.I)))
+                    continuation=bool(re.match(r'^\s*(and|then|also|with|into|to)\b',delta,re.I))
+                    self.source.input_activity(now,halt=halt,continuation=continuation)
                 self.chars[who]+=len(e['delta'])
                 self.transcripts[who]=(self.transcripts[who]+e['delta'])[-1800:]
                 self.caption=(self.caption+e['delta'])[-1800:]
@@ -166,8 +179,11 @@ class Call:
                     if delegation in self.seen_delegations:return
                     self.seen_delegations.add(delegation)
                 self.delegation_id=delegation
+                self.input_tail=''
                 if hasattr(self.source,'delegated'):self.source.delegated()
-                self.log('delegation.created',generation=getattr(self.source,'generation',0))
+                last=getattr(self.source,'last_input',None)
+                self.log('delegation.created',generation=getattr(self.source,'generation',0),
+                         last_input_ms=int((time.monotonic()-last)*1000) if last is not None else None)
             elif self.ready and kind=='response.event':
                 # A late event can have a previously unseen response ID. Never
                 # attach a superseded worker's first tool call to the new task.
@@ -193,6 +209,23 @@ class Call:
         except Exception as exc:
             self.log('media.error',exc=exc)
             self.fail('Audio output failed.')
+
+    async def negotiate(self,offer,key,sdp):
+        session=self.source.session()
+        try:
+            return await asyncio.to_thread(offer,key,session,sdp)
+        except LiveError as exc:
+            from live_desktop import DEFAULT_ACTION_MODEL
+            options=session.get('delegation',{}).get('responses',{})
+            # Only retry a rejected model, never an ambiguous timeout or a
+            # live session that might already have started or delivered input.
+            if (self.stop.is_set() or not options or options['model']==DEFAULT_ACTION_MODEL or
+                    not re.match(r'^OpenAI HTTP (?:400|404) model_not_found\b',str(exc))):
+                raise
+            self.log('model.fallback')
+            self.report('status','Using the default action model')
+            options['model']=DEFAULT_ACTION_MODEL
+            return await asyncio.to_thread(offer,key,session,sdp)
 
     async def run(self,key,offer=exchange):
         # No external STUN service. The API supplies the remote candidates.
@@ -225,7 +258,7 @@ class Call:
             self.report('status','Connecting to GPT-Live-1.2')
             self.start_timer(time.monotonic())
             self.log('api.connect')
-            answer=await asyncio.to_thread(offer,key,self.source.session(),peer.localDescription.sdp)
+            answer=await self.negotiate(offer,key,peer.localDescription.sdp)
             self.log('api.accepted')
             del key
             if self.stop.is_set(): return
