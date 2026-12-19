@@ -61,8 +61,19 @@ class Display:
             size=q.CGImageGetWidth(image),q.CGImageGetHeight(image)
             return Image.frombytes('RGB',size,bytes(pixels),'raw','BGRX',q.CGImageGetBytesPerRow(image),1)
 
+def refresh_audio(sd):
+    # sounddevice 0.5.6 caches Core Audio devices for the process lifetime.
+    # Only call between sessions or after closing an unsuccessful input.
+    if sd._initialized == 1:
+        sd._terminate()
+    if sd._initialized == 0:
+        sd._initialize()
+
+
 class Mic:
-    def __init__(self,device,report):
+    def __init__(self,device,report,stop=None):
+        self.stop=stop if stop is not None else threading.Event()
+        self.lifecycle=threading.RLock()
         self.device=device
         self.report=report
         self.log=recorder(report)
@@ -77,33 +88,77 @@ class Mic:
 
     def open(self):
         import sounddevice as sd
+        # The legacy listener and Stream are mutually exclusive. Never refresh
+        # PortAudio while a stream is active or while it is being closed.
+        with self.lifecycle:
+            for attempt, delay in enumerate((0, .35, 1.0), 1):
+                if self.stop.wait(delay):
+                    return
+                self.rate=0
+                try:
+                    if attempt > 1:
+                        self.report('status','Reconnecting the selected microphone')
+                        self.log('mic.retry',attempt=attempt)
+                        refresh_audio(sd)
+                    self._start(sd, attempt)
+                    return
+                except (sd.PortAudioError, LiveError) as exc:
+                    self.close()
+                    code=next((v for v in exc.args if type(v) is int),0)
+                    self.log('mic.open_failed',exc=exc,attempt=attempt,
+                             audio_code=code,rate=self.rate)
+                    if attempt == 3:
+                        if isinstance(exc,LiveError): raise
+                        raise LiveError('Mic unavailable. Reconnect it and close other audio apps, then retry.') from None
+
+    def _start(self,sd,attempt):
         i,name=self.device
-        info=sd.query_devices(i,'input')
-        if info['name']!=name: raise LiveError('Microphone changed. Choose the headset again.')
+        matches=[(idx,d) for idx,d in enumerate(sd.query_devices())
+                 if d['max_input_channels'] and d['name']==name]
+        if len(matches)!=1:
+            raise LiveError('Choose a unique connected mic in Settings → Refresh devices.')
+        i,info=matches[0]
+        self.device=(i,name)
         self.rate=int(info['default_samplerate'])
+        if self.rate<=0:
+            raise LiveError('Microphone has no active sample rate. Reconnect it and try again.')
         self.last=time.monotonic()
         self.generation+=1
         gen=self.generation
+        size=max(1,round(self.rate/50))
+        tail=np.empty(0,dtype=np.float32)
         def callback(samples,n,timing,status):
-            if self.generation!=gen: return
+            nonlocal tail
+            if self.generation!=gen or self.stop.is_set(): return
             self.last=time.monotonic()
-            self.packets+=1
             if status: self.overflows+=1
-            if len(self.frames)==self.frames.maxlen: self.dropped+=1
-            self.frames.append(samples[:,0].copy())
+            # Native Bluetooth buffers may contain a fraction of a 20 ms packet.
+            mono=samples[:,0]
+            if tail.size: mono=np.concatenate((tail,mono))
+            while len(mono)>=size:
+                self.packets+=1
+                if len(self.frames)==self.frames.maxlen: self.dropped+=1
+                self.frames.append(mono[:size].copy())
+                mono=mono[size:]
+            tail=mono.copy()
+        if self.stop.is_set(): return
         self.stream=sd.InputStream(device=i,channels=1,samplerate=self.rate,dtype='float32',
-                                   blocksize=round(self.rate/50),latency='high',callback=callback)
+                                   blocksize=size if attempt==1 else 0,latency='high',callback=callback)
+        if self.stop.is_set():
+            self.close()
+            return
         self.stream.start()
-        self.log('mic.open',rate=self.rate,attempt=gen)
+        self.log('mic.open',rate=self.rate,attempt=attempt,mic_index=i)
 
     def close(self):
-        self.generation+=1
-        stream,self.stream=self.stream,None
-        if stream is not None:
-            self.stats()
-            stream.close()
-            self.log('mic.closed')
-        self.frames.clear()
+        with self.lifecycle:
+            self.generation+=1
+            stream,self.stream=self.stream,None
+            if stream is not None:
+                self.stats()
+                stream.close()
+                self.log('mic.closed')
+            self.frames.clear()
 
     def read(self):
         if not self.frames:
@@ -161,7 +216,7 @@ class DesktopSource:
         self.driver,self.did,self.actions,self.report,self.stop=driver,did,actions,report,stop
         self.log=recorder(report)
         self.closed=False
-        self.mic=Mic(device,report)
+        self.mic=Mic(device,report,stop)
         self.calls=set()
         self.generation=0
         self.cancel=threading.Event()

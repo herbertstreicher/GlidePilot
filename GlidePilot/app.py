@@ -63,7 +63,7 @@ class Pilot:
     def _build(self):
         header=tk.Frame(self.root,bg=BG,padx=18,pady=9);header.pack(fill="x");self.header=header
         ui_text(header,"GLIDEPILOT",19,FG,"bold",bg=BG).pack(side="left")
-        ui_text(header,"  /  desktop control    0.11.2",12,MUTED,bg=BG).pack(side="left",padx=5)
+        ui_text(header,"  /  desktop control    0.11.3",12,MUTED,bg=BG).pack(side="left",padx=5)
         self.status_badge=ui_text(header,textvariable=self.status,size=11,color=ACCENT,weight="bold",bg=BG)
         self.status_badge.pack(side="right",padx=(12,0))
         ui_text(header,textvariable=self.metric,size=11,color=MUTED,bg=BG).pack(side="right")

@@ -1,12 +1,21 @@
 """Stream, preferences, and live captions all share the Pilot main window."""
 import asyncio, os, queue, threading, tkinter as tk
-from live_api import Call, LiveError
-from live_desktop import DesktopSource, displays
+from live_api import Call, LiveError, DEFAULT_LIMIT, clock_text
+from live_desktop import DesktopSource, displays, refresh_audio
 from display_map import DesktopMap
 from pilot_ui import (BG,PANEL,MUTED,MINT,LIGHT,LINE,WARN,INNER,PAD,WIDTH,HEIGHT,
                       Choice,Button,Wave,brand,font,label,rect,symbol)
 import diagnostics
 import live_probe
+
+def timer_preference(value=None):
+    # Separate from the session, microphone and control switches.
+    from Foundation import NSUserDefaults
+    prefs = NSUserDefaults.alloc().initWithSuiteName_("local.glidepilot.preferences")
+    if value is not None:
+        prefs.setBool_forKey_(value, "UnlimitedLiveTime")
+    return bool(prefs.boolForKey_("UnlimitedLiveTime"))
+
 
 class StreamPanel:
     def __init__(self,pilot):
@@ -15,6 +24,8 @@ class StreamPanel:
         self.stop=self.source=None
         self.events=queue.SimpleQueue()
         self.actions=tk.BooleanVar(value=False)
+        self.unlimited=tk.BooleanVar(value=timer_preference())
+        self.elapsed=False
         self.notice=''
         self.problem=False
         root=self.win=pilot.root
@@ -59,7 +70,8 @@ class StreamPanel:
         self.start_btn.place(x=PAD,y=392)
         self.privacy=label(self.home,'OpenAI gets screens, speech and file results.',12,MUTED,align='center')
         self.privacy.place(x=PAD,y=452,width=INNER)
-        label(self.home,'API billing  ·  $0.07/min + usage  ·  5 min limit',12,MUTED,align='center').place(x=PAD,y=471,width=INNER)
+        self.billing=label(self.home,'',12,MUTED,align='center')
+        self.billing.place(x=PAD,y=471,width=INNER)
         self.settings_page()
         self.live_page()
         self.shortcuts=[]
@@ -73,6 +85,7 @@ class StreamPanel:
         self.session_menu.add_command(label='End and Mute',command=self.end,accelerator='Escape',state='disabled')
         self.session_menu.add_separator()
         self.session_menu.add_command(label='Toggle Mac Control',command=self.toggle_actions,accelerator='Command-Shift-A')
+        self.session_menu.add_checkbutton(label='No time limit', variable=self.unlimited, command=self.save_time_limit)
         self.session_menu.add_command(label='Settings',command=self.preferences,accelerator='Command-,')
         self.session_menu.add_separator()
         self.session_menu.add_command(label='All displays included',state='disabled')
@@ -93,7 +106,7 @@ class StreamPanel:
         label(page,'GlidePilot',18,LIGHT,True).place(x=PAD+37,y=23)
         if live:
             self.clock=label(page,'Connecting…',13,MUTED,align='center')
-            self.clock.place(x=WIDTH-150,y=26,width=128)
+            self.clock.place(x=WIDTH-183,y=26,width=159)
         else:
             self.gear=Button(page,'Settings',self.preferences,36,36,icon='gear',style='icon')
             self.gear.place(x=WIDTH-PAD-36,y=17)
@@ -103,29 +116,34 @@ class StreamPanel:
         self.back=Button(p,'Back',lambda:self.switch(self.home),34,34,icon='back',style='icon')
         self.back.place(x=PAD,y=18)
         label(p,'Settings',19,LIGHT,True).place(x=PAD+48,y=22)
-        label(p,'0.11.2',12,MUTED).place(x=WIDTH-PAD-44,y=28)
-        label(p,'OpenAI API key',13,LIGHT,True).place(x=PAD,y=76)
+        label(p,'0.11.3',12,MUTED).place(x=WIDTH-PAD-44,y=28)
+        label(p,'OpenAI API key',13,LIGHT,True).place(x=PAD,y=64)
         self.key=tk.Entry(p,show='•',font=font(14),relief='flat',bg=PANEL,fg=LIGHT,insertbackground=MINT,
                           highlightthickness=1,highlightbackground=LINE,highlightcolor=MINT)
-        self.key.place(x=PAD,y=101,width=INNER,height=35)
+        self.key.place(x=PAD,y=85,width=INNER,height=35)
         if os.getenv('OPENAI_API_KEY'): self.key.insert(0,os.environ['OPENAI_API_KEY'])
         self.key_note=label(p,'Open GlidePilot Start to load your saved key.',12,MUTED)
         self.key.bind('<KeyRelease>',lambda e:self.key_note.configure(text='Key entered for this session.' if self.key.get() else 'Enter your OpenAI project API key.',fg=MUTED))
-        self.key_note.place(x=PAD,y=144,width=INNER)
+        self.key_note.place(x=PAD,y=124,width=INNER)
         self.probe=Button(p,'Test API',lambda:self.start(True),166,39,style='secondary')
-        self.probe.place(x=PAD,y=175)
-        self.refresh=Button(p,'Refresh devices',self.devices,174,39,style='secondary')
-        self.refresh.place(x=PAD+176,y=175)
-        label(p,'Paid test · Generated media only · Up to 27 seconds',12,MUTED,wraplength=INNER).place(x=PAD,y=222,width=INNER)
+        self.probe.place(x=PAD,y=150)
+        self.refresh=Button(p,'Refresh devices',lambda:self.devices(refresh=True),174,39,style='secondary')
+        self.refresh.place(x=PAD+176,y=150)
+        label(p,'Paid test · Generated media only · Up to 27 seconds',12,MUTED,wraplength=INNER).place(x=PAD,y=196,width=INNER)
+        self.no_limit=Button(p,'No time limit',self.toggle_time_limit,tail='switch')
+        self.no_limit.place(x=PAD,y=235)
+        self.time_note=label(p,'',12,MUTED)
+        self.time_note.place(x=PAD,y=280,width=INNER)
+        self.show_time_limit()
         self.permission=Button(p,'Allow microphone',self.ask_mic,icon='mic',tail='next')
-        self.permission.place(x=PAD,y=263)
+        self.permission.place(x=PAD,y=305)
         self.logs=Button(p,'Show logs',self.show_logs,icon='logs',tail='next')
-        self.logs.place(x=PAD,y=313)
+        self.logs.place(x=PAD,y=351)
         self.logstate=label(p,'Local logs exclude audio, images and captions.',12,MUTED,wraplength=INNER)
-        self.logstate.place(x=PAD,y=363,width=INNER,height=32)
+        self.logstate.place(x=PAD,y=395,width=INNER,height=32)
         self.advanced=Button(p,'ChatGPT and local voice',self.previous,tail='next')
-        self.advanced.place(x=PAD,y=409)
-        label(p,'Use individual screenshots instead of streaming.',12,MUTED).place(x=PAD,y=460)
+        self.advanced.place(x=PAD,y=427)
+        label(p,'Use individual screenshots instead of streaming.',12,MUTED).place(x=PAD,y=473)
     def live_page(self):
         p=self.live
         self.state=label(p,'Connecting…',19,LIGHT,True,wraplength=INNER)
@@ -155,7 +173,7 @@ class StreamPanel:
         page.focus_set()
         self.session_menu.entryconfigure(0,state='normal' if page is self.home and self.stop is None else 'disabled')
         self.session_menu.entryconfigure(1,state='normal' if self.stop is not None else 'disabled')
-        for idx in (3,4):
+        for idx in (3,4,5):
             self.session_menu.entryconfigure(idx,state='disabled' if self.stop is not None else 'normal')
         if page is self.home: self.hint()
         if page is self.settings:
@@ -187,6 +205,21 @@ class StreamPanel:
     def notice_text(self,value='',warning=False):
         self.notice,self.problem=value,warning
         self.hint()
+    def show_time_limit(self):
+        enabled=self.unlimited.get()
+        self.no_limit.effect(on=enabled)
+        self.time_note.configure(text='API charges continue while sharing.' if enabled else 'Sharing stops automatically after 5 minutes.', fg=WARN if enabled else MUTED)
+        self.billing.configure(text='API billing  ·  No time limit' if enabled else 'API billing  ·  5 min limit', fg=WARN if enabled else MUTED)
+
+    def save_time_limit(self):
+        timer_preference(self.unlimited.get())
+        self.show_time_limit()
+
+    def toggle_time_limit(self):
+        if self.stop is None:
+            self.unlimited.set(not self.unlimited.get())
+            self.save_time_limit()
+
     def toggle_actions(self):
         if self.stop is None:
             self.actions.set(not self.actions.get())
@@ -200,12 +233,18 @@ class StreamPanel:
             self.screens=screens
             self.session_menu.entryconfigure('end',label=f'All {n} displays included' if n>1 else '1 display included' if n else 'No display')
             self.hint()
-    def devices(self):
+    def devices(self,refresh=False):
+        if self.stop is not None: return
         try:
             import sounddevice as sd
+            selected=self.inputs[self.mic.current()][1] if self.mic.current()>=0 else None
+            if refresh: refresh_audio(sd)
             self.refresh_screens()
             self.inputs=[(i,d['name']) for i,d in enumerate(sd.query_devices()) if d['max_input_channels']>0]
-            self.mic.options([v for _,v in self.inputs],next((n for n,(i,_) in enumerate(self.inputs) if i==sd.default.device[0]),0))
+            labels=[v for _,v in self.inputs]
+            index=(labels.index(selected) if labels.count(selected)==1 else -1) if selected else next(
+                (n for n,(i,_) in enumerate(self.inputs) if i==sd.default.device[0]),0)
+            self.mic.options(labels,index)
             if not self.inputs: raise LiveError('No microphone available.')
             diagnostics.current('devices.ready',inputs=len(self.inputs),displays=len(self.screens))
             self.notice_text()
@@ -223,7 +262,9 @@ class StreamPanel:
             self.level.place_forget()
             self.levels=[0.0]*len(self.meter)
             self.clock.configure(text='Connecting…')
-            self.details.configure(text='Generated media only' if self.testing else ('Live control · End & mute stops sharing' if self.actions.get() else 'View only'))
+            self.elapsed=not self.testing and self.unlimited.get()
+            mode='Live control' if self.actions.get() else 'View only'
+            self.details.configure(text='Generated media only' if self.testing else mode+(' · No time limit · API billing' if self.elapsed else ' · 5 min limit'))
             self.stop_btn.effect(text='End test' if self.testing else 'End & mute')
             self.switch(self.live)
         else:
@@ -311,6 +352,7 @@ class StreamPanel:
                 report('error','Mac control unavailable. Check permissions.')
                 report('done',None)
                 return
+        limit=None if self.elapsed else DEFAULT_LIMIT
         def worker():
             try:
                 if test:
@@ -319,7 +361,7 @@ class StreamPanel:
                 else:
                     try:
                         self.source.prepare()
-                        if not self.stop.is_set(): asyncio.run(Call(self.source,self.stop,report).run(key))
+                        if not self.stop.is_set(): asyncio.run(Call(self.source,self.stop,report,limit=limit).run(key))
                     finally: self.source.close()
             except Exception as exc:
                 log('session.error',exc=exc)
@@ -351,8 +393,8 @@ class StreamPanel:
                 if title in ('Listening','Working'): self.level.place(x=WIDTH-PAD-100,y=77)
                 else: self.level.place_forget()
             if k=='stats':
-                count,left=v
-                self.clock.configure(text=f"{left//60}:{left%60:02d} left")
+                _,seconds=v
+                self.clock.configure(text=clock_text(seconds,self.elapsed))
             if k=='input': self.heard.configure(text=v.strip()[-106:])
             if k=='output': self.answer.configure(text=v.strip()[-145:])
             if k=='progress':

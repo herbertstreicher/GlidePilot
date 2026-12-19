@@ -80,7 +80,7 @@ def run():
         assert Probe().picture().size==(960,540)
         import tempfile, diagnostics
         with tempfile.TemporaryDirectory() as tmp, patch.object(diagnostics,'DIRECTORY',Path(tmp)), \
-             patch.object(StreamPanel,"devices"), patch("live_probe.run") as probe:
+             patch.object(StreamPanel,"devices"), patch("stream_panel.timer_preference",return_value=False) as pref, patch("live_probe.run") as probe:
             app.open_stream()
             app.stream.win.attributes("-alpha",0.0)
             root.update()
@@ -99,6 +99,14 @@ def run():
             panel.gear.invoke()
             root.update()
             assert panel.settings.winfo_ismapped() and not panel.home.winfo_ismapped()
+            assert not panel.no_limit.on and '5 min' in panel.billing['text']
+            panel.no_limit.invoke()
+            pref.assert_called_with(True)
+            assert panel.unlimited.get() and 'No time limit' in panel.billing['text']
+            panel.session_menu.invoke('No time limit')
+            pref.assert_called_with(False)
+            assert not panel.no_limit.on
+            panel.no_limit.invoke()
             panel.escape()
             root.update()
             assert panel.home.winfo_ismapped()
@@ -110,6 +118,7 @@ def run():
             app.stream.probe.invoke()
             wait(lambda:app.stream.stop is None)
             probe.assert_called_once()
+            assert not panel.elapsed
             data=app.stream.log.path.read_text()
             assert 'log.end' in data and 'fixture' not in data
             with patch('subprocess.Popen') as reveal:
@@ -124,8 +133,13 @@ def run():
             panel.stop=threading.Event()
             panel.testing=False
             panel.lock(True)
+            assert panel.elapsed and 'No time limit' in panel.details['text']
+            assert str(panel.session_menu.entrycget('No time limit','state'))=='disabled'
+            panel.events.put(('stats',({},3671)))
             panel.events.put(('action','Delivered input'))
             wait(lambda:panel.action['text']=='Delivered input')
+            assert panel.clock['text']=='1:01:11 elapsed'
+            print('No time limit switch, menu, elapsed clock and bounded probe passed')
             assert panel.stop_btn.winfo_ismapped() and not hasattr(panel,'review_row')
             assert panel.stop_btn.winfo_y()+panel.stop_btn.winfo_height()<=panel.live.winfo_height()
             panel.escape()

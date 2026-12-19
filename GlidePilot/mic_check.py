@@ -16,7 +16,7 @@ def run():
     mic=Microphone()
     speaker=None
     try:
-        log("Requesting microphone permission for GlidePilot 0.11.2")
+        log("Requesting microphone permission for GlidePilot 0.11.3")
         mic.request()
         deadline=time.monotonic()+120
         start=None

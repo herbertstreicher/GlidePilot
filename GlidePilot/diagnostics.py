@@ -2,7 +2,7 @@
 import datetime, json, os, re, secrets, stat, sys, threading, time
 from pathlib import Path
 
-VERSION='0.11.2'
+VERSION='0.11.3'
 DIRECTORY=Path.home()/'Library'/'Logs'/'GlidePilot'
 LIMIT=2*1024*1024
 KEEP=40
@@ -48,7 +48,8 @@ response_items response_calls had_speech active_turn has_key attempted remaining
 source_ready matched listening'''.split())
 COUNTERS.update({'detail','size_bytes'})
 TAGS.update({'visual','magnify','task_blocked','stop_task','file_wait_download','download_pending','download_missing'})
-EVENTS.update({'visual.change','download.wait','download.ready'})
+COUNTERS.add('audio_code')
+EVENTS.update({'mic.open_failed','visual.change','download.wait','download.ready'})
 ERRORS={
     'Another window covers the click. Bring the target to the front.':'covered',
     'Permission to control this app is missing.':'permission_denied',

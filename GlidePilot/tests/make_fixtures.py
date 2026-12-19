@@ -10,8 +10,8 @@ QUESTIONS = {
 }
 
 
-def prepare():
-    folder = Path(__file__).resolve().parent / "fixtures"
+def prepare(folder=None):
+    folder = folder or Path(__file__).resolve().parent / "fixtures"
     for name, question in QUESTIONS.items():
         target = folder / name
         if target.is_file():
@@ -21,7 +21,7 @@ def prepare():
             subprocess.run(
                 ["/usr/bin/say", "-v", "Samantha", "-o", str(path),
                  "--file-format=WAVE", "--data-format=LEI16@48000", question],
-                check=True, timeout=20,
+                check=True, timeout=20, env={"PATH": "/usr/bin:/bin"},
             )
             with wave.open(str(path), "rb") as audio:
                 if audio.getparams()[:3] != (1, 2, 48000) or not audio.getnframes():

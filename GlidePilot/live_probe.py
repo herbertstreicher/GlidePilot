@@ -1,6 +1,7 @@
 """Metered API check with generated content. No Mac capture, mic or action tools."""
 import asyncio, threading, wave, time, secrets, re
 from pathlib import Path
+import tempfile
 from PIL import Image, ImageDraw
 from live_api import Call, LiveError
 
@@ -10,9 +11,16 @@ class Probe:
         self.at=0
         self.start=None
         self.hit=None
-        with wave.open(str(Path(__file__).parent/'tests/fixtures'/fixture)) as f:
-            assert (f.getframerate(),f.getsampwidth(),f.getnchannels())==(48000,2,1)
-            self.voice=f.readframes(f.getnframes())
+        root = Path(__file__).parent
+        with tempfile.TemporaryDirectory() as temp:
+            path = root / 'tests' / 'fixtures' / fixture
+            if (root / 'make_fixtures.py').is_file():
+                from make_fixtures import prepare
+                prepare(Path(temp))
+                path = Path(temp) / fixture
+            with wave.open(str(path)) as f:
+                assert (f.getframerate(),f.getsampwidth(),f.getnchannels())==(48000,2,1)
+                self.voice=f.readframes(f.getnframes())
 
     def session(self):
         return dict(model='gpt-live-1.2',instructions='Wait for a spoken question. Answer from the video in only two words. Never greet or delegate.',delegation={'type':'client'})

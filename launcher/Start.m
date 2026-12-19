@@ -15,7 +15,7 @@ static BOOL verified(void) {
     if (![url getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:nil] || link.boolValue) return NO;
     SecStaticCodeRef code=NULL; SecRequirementRef req=NULL;
     OSStatus rc=SecStaticCodeCreateWithPath((__bridge CFURLRef)url,kSecCSDefaultFlags,&code);
-    if (!rc) rc=SecRequirementCreateWithString(CFSTR("identifier \"local.glidepilot.optic\" and cdhash H\"3ff3e31e5448aa074dbbe6330b047f62952a669e\""),0,&req);
+    if (!rc) rc=SecRequirementCreateWithString(CFSTR("identifier \"local.glidepilot.optic\" and cdhash H\"c6ed950c78544c9a04a72c48533bcaeee80d6299\""),0,&req);
     if (!rc) rc=SecStaticCodeCheckValidity(code,kSecCSStrictValidate|kSecCSCheckAllArchitectures,req);
     if (req) CFRelease(req);
     if (code) CFRelease(code);
@@ -70,7 +70,7 @@ static NSRunningApplication *running(void) {
 }
 static void launch(NSString *key) {
     if (!verified()) {
-        note(@"GlidePilot 0.11.2 could not be verified",@"Keep this launcher next to the original signed GlidePilot.app. No key was passed to an app.");
+        note(@"GlidePilot 0.11.3 could not be verified",@"Keep this launcher next to the original signed GlidePilot.app. No key was passed to an app.");
         return;
     }
     NSWorkspaceOpenConfiguration *cfg=[NSWorkspaceOpenConfiguration configuration];
@@ -91,7 +91,7 @@ static void launch(NSString *key) {
 }
 static void run(BOOL manage) {
     if(!verified()) {
-        note(@"GlidePilot 0.11.2 is missing or changed",@"Place GlidePilot Start beside the original GlidePilot.app from this release.");
+        note(@"GlidePilot 0.11.3 is missing or changed",@"Place GlidePilot Start beside the original GlidePilot.app from this release.");
         return;
     }
     NSString *key=nil;
@@ -106,8 +106,8 @@ static void run(BOOL manage) {
         [old activateWithOptions:0]; return;
     }
     if(!exists || manage || !valid(key)) {
-        NSString *detail=@"Enter your OpenAI project key once. GlidePilot Start saves it in your local login Keychain. Use this launcher each time to set OPENAI_API_KEY for GlidePilot 0.11.2. No paid session starts.";
-        if(old) detail=[detail stringByAppendingString:@"\n\nSaving restarts 0.11.2 and ends any current session. Finish your work first."];
+        NSString *detail=@"Enter your OpenAI project key once. GlidePilot Start saves it in your local login Keychain. Use this launcher each time to set OPENAI_API_KEY for GlidePilot 0.11.3. No paid session starts.";
+        if(old) detail=[detail stringByAppendingString:@"\n\nSaving restarts 0.11.3 and ends any current session. Finish your work first."];
         NSAlert *a=panel(exists?@"Manage your GlidePilot key":@"Remember your GlidePilot key",detail);
         NSSecureTextField *field=[[NSSecureTextField alloc] initWithFrame:NSMakeRect(0,0,370,28)];
         field.placeholderString=@"OpenAI project key (sk-…)"; field.allowsEditingTextAttributes=NO;
@@ -137,7 +137,7 @@ static void run(BOOL manage) {
             while(!old.terminated && until.timeIntervalSinceNow>0)
                 [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
             if(!old.terminated) {
-                note(@"Saved in Keychain",@"Finish closing GlidePilot 0.11.2 and open GlidePilot Start to load your saved key.");return;
+                note(@"Saved in Keychain",@"Finish closing GlidePilot 0.11.3 and open GlidePilot Start to load your saved key.");return;
             }
         }
     }

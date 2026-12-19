@@ -32,10 +32,10 @@ def build(runtime, dest, compiler):
     pilot.mkdir(parents=True)
     subprocess.run([*compiler, "-Os", "-arch", "arm64", "-mmacosx-version-min=13.0",
                     str(HERE / "main.c"), "-o", str(binary)], check=True)
-    data = dict(CFBundleName="GlidePilot", CFBundleDisplayName="GlidePilot 0.11.2",
+    data = dict(CFBundleName="GlidePilot", CFBundleDisplayName="GlidePilot 0.11.3",
                 CFBundleExecutable="GlidePilot", CFBundlePackageType="APPL",
                 CFBundleIconFile="GlidePilot.icns", CFBundleIdentifier="local.glidepilot.optic",
-                CFBundleShortVersionString="0.11.2", CFBundleVersion="38", NSHighResolutionCapable=True,
+                CFBundleShortVersionString="0.11.3", CFBundleVersion="39", NSHighResolutionCapable=True,
                 LSMinimumSystemVersion="14.0",
                 NSMicrophoneUsageDescription="Use local voice recognition or send microphone audio to OpenAI when you explicitly start Stream.",
                 NSScreenCaptureUsageDescription="Share target window images, or all active displays while streaming to OpenAI.")
@@ -43,16 +43,26 @@ def build(runtime, dest, compiler):
     icon(resources / "GlidePilot.icns")
     for f in SOURCE.glob("*.py"):
         shutil.copyfile(f, pilot / f.name)
-    (pilot/"tests/fixtures").mkdir(parents=True)
-    shutil.copyfile(SOURCE/"tests/fixtures/live_question.wav",pilot/"tests/fixtures/live_question.wav")
-    shutil.copyfile(SOURCE/"tests/fixtures/action_question.wav",pilot/"tests/fixtures/action_question.wav")
-    shutil.copytree(SOURCE / "speech_model", pilot / "speech_model")
+    # Build test speech locally on demand. Never ship recordings from a checkout.
+    shutil.copyfile(SOURCE / "tests/make_fixtures.py", pilot / "make_fixtures.py")
+    models = pilot / "speech_model"
+    models.mkdir()
+    for name in ("tokens.txt", "README.md", "silero.LICENSE", "silero_vad.onnx",
+                 "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"):
+        if (SOURCE / "speech_model" / name).is_file():
+            shutil.copyfile(SOURCE / "speech_model" / name, models / name)
+    shutil.copyfile(SOURCE.parent / "LICENSE", resources / "LICENSE")
+    shutil.copyfile(SOURCE.parent / "THIRD_PARTY.md", resources / "THIRD_PARTY.md")
     for test in ("gui_smoke.py", "voice_smoke.py"):
         shutil.copyfile(SOURCE / "tests" / test, pilot / test)
     shutil.copyfile(SOURCE / "README.md", resources / "README.md")
     private = resources / "runtime"
     shutil.copytree(runtime / "lib", private / "lib", symlinks=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "pkgconfig", "pip", "pip-*.dist-info"))
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.dll", "pkgconfig", "pip", "pip-*.dist-info"))
+    # A standalone interpreter can contain its original absolute build path.
+    for cfg in (private / "lib/python3.12").glob("_sysconfigdata_*.py"):
+        data = cfg.read_text()
+        cfg.write_text(data.replace(str(runtime), "/opt/glidepilot/runtime"))
     (private / "bin").mkdir()
     shutil.copy2(runtime / "bin/python3.12", private / "bin/python3.12")
     helper=bundle/"Helpers"/"GlidePilot Test Pad.app"/"Contents"

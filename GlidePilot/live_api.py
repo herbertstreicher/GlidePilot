@@ -78,8 +78,18 @@ class Track(MediaStreamTrack):
             c.fail(str(e) if isinstance(e,LiveError) else self.kind+' capture stopped.')
             raise MediaStreamError from None
 
+DEFAULT_LIMIT = 5 * 60
+
+
+def clock_text(seconds, unlimited):
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    minutes = f"{hours}:{minutes:02d}" if hours else str(minutes)
+    return f"{minutes}:{seconds:02d} " + ("elapsed" if unlimited else "left")
+
+
 class Call:
-    def __init__(self,source,stop,report,limit=300):
+    def __init__(self,source,stop,report,limit=DEFAULT_LIMIT):
         self.source,self.stop,self.report,self.limit=source,stop,report,limit
         self.log=recorder(report)
         self.chars={'input':0,'output':0}
@@ -95,6 +105,16 @@ class Call:
         self.work=set()
         self.channel=None
         self.deadline=0
+
+    def start_timer(self, now):
+        # The same deadline protects input, file waits and the transport.
+        self.started_at = now
+        self.deadline = float("inf") if self.limit is None else now + self.limit
+
+    def clock_seconds(self, now):
+        if self.limit is None:
+            return max(0, int(now - self.started_at))
+        return max(0, int(self.deadline - now))
 
     def fail(self,message):
         if not self.stop.is_set(): self.error=message
@@ -203,7 +223,7 @@ class Call:
             await peer.setLocalDescription(await peer.createOffer())
             if self.stop.is_set(): return
             self.report('status','Connecting to GPT-Live-1.2')
-            self.deadline=time.monotonic()+self.limit
+            self.start_timer(time.monotonic())
             self.log('api.connect')
             answer=await asyncio.to_thread(offer,key,self.source.session(),peer.localDescription.sdp)
             self.log('api.accepted')
@@ -225,7 +245,7 @@ class Call:
                     self.log('media.stats',**self.count,input_chars=self.chars['input'],output_chars=self.chars['output'],ready=self.ready)
                 if now-last>=1:
                     last=now
-                    self.report('stats',(dict(self.count),int(self.deadline-now)))
+                    self.report('stats',(dict(self.count),self.clock_seconds(now)))
                 await self.source.tick(self)
                 await asyncio.sleep(.04)
         finally:

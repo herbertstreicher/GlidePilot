@@ -96,7 +96,7 @@ def run(name,span=False,voice=False):
     def log(message):
         with (folder/'results.txt').open('a') as f:
             print(message, file=f)
-    log('GlidePilot 0.11.2 / '+name)
+    log('GlidePilot 0.11.3 / '+name)
     session=None
     try:
         if voice:

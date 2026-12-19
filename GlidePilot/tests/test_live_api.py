@@ -6,6 +6,12 @@ from live_probe import Probe
 
 class Loopback(unittest.IsolatedAsyncioTestCase):
     async def test_both_tracks(self):
+        await self.loopback(6)
+
+    async def test_unlimited_local_stop(self):
+        await self.loopback(None)
+
+    async def loopback(self,limit):
         loop=asyncio.get_running_loop()
         other=RTCPeerConnection(RTCConfiguration(iceServers=[]))
         stop=threading.Event()
@@ -36,9 +42,9 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             self.assertIn('H264',sdp)
             self.assertIn('opus',sdp)
             return asyncio.run_coroutine_threadsafe(answer(sdp),loop).result(timeout=5)
-        c=Call(Probe(),stop,lambda *a:None,limit=6)
+        c=Call(Probe(),stop,lambda *a:None,limit=limit)
         try:
-            await c.run('test',offer=offer)
+            await asyncio.wait_for(c.run('test',offer=offer), timeout=15)
             self.assertTrue(c.ready and c.closed)
             self.assertGreaterEqual(received['video'],3)
             self.assertGreaterEqual(received['audio'],14)

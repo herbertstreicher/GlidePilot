@@ -1,6 +1,6 @@
-# GlidePilot 0.11.2 for macOS
+# GlidePilot 0.11.3 for macOS
 
-> Coming from GitHub? Follow the [source setup](../README.md#run-from-source). The app bundles and saved-key launcher described below are local builds.
+> [Download the Mac app or run from source](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
 ## Live Mac control
 
@@ -8,7 +8,15 @@ Open **GlidePilot Start.app** to load the saved key. It starts muted. Choose you
 
 During a paid session GPT-Live-1.2 receives the microphone and video of every active display, including private material that is visible on those screens. Its delegated OpenAI action model receives screen images and window geometry. Nearby speech can trigger actions in any app without a local confirmation prompt. Spoken output stays off. **Settings → Test API** uses synthetic media and simulated controls. It still makes a paid call.
 
-### Visual interaction in 0.11.2
+### Session duration
+
+Live sharing stops after five minutes by default. While muted, select **Settings → No time limit** or use the **Session** menu. The preference is saved on this Mac. The clock shows elapsed time when the timer is off. Turn the switch off to restore the countdown. The paid API test keeps its short limit. Sharing still ends on a local stop, disconnect or service limit. GlidePilot will not automatically reconnect. Billing continues while sharing.
+
+### Bluetooth microphones
+
+If a microphone fails to open, GlidePilot refreshes the device list and retries the selected microphone twice. It looks for a unique input with the same name and can adapt to a new index, rate or audio buffer size. It does not switch to a different named microphone. For a missing input, reconnect the headset and use **Settings → Refresh devices**. The local event `mic.open_failed` records the numeric audio error code when available, the attempt and sample rate.
+
+### Visual interaction in 0.11.3
 
 Speak normally. Live interprets your request and its action model chooses where to click or type. It can inspect a close-up without changing the window or choosing a screen. The model can keep the same close-up through a series of edits. It receives the refreshed region and the number of pixels that changed. The pointer check captures its comparison image at the same scale as the selected view. A click in a background window may activate it first. The model checks the next image for the result. A hidden control, protected field, changed target or missing permission can still prevent an action.
 
@@ -18,11 +26,11 @@ During Mac control, desktop tool results can include fresh compressed screenshot
 
 The driver reports failed actions. The model decides when to recover or finish. The panel shows the current exchange. For a named download, the model can wait locally for the completed file for up to a minute, subject to the session limit. You can interrupt the wait. A finished download still needs a separate action to open it.
 
-### Interruption handling in 0.11.2
+### Interruption handling in 0.11.3
 
 Microphone volume never controls input. When a new transcript event arrives after a gap of at least 1.25 seconds, the driver cuts off the earlier worker and its queued actions. A completed task cannot be automatically restarted on the same speech turn. The driver uses event timing only. When speech interrupts a tool call, GlidePilot reports the cancellation to Live immediately. Live can then decide whether to continue with a fresh request. Late results from the interrupted task are discarded. If another action arrives for a completed task, the driver reports its cancellation so Live can handle the next request. A pause inside a request can interrupt it. Sound or recognition delays and overlapping speech can still affect this. **End & mute** remains the immediate local stop.
 
-### Local files and applications in 0.11.2
+### Local files and applications in 0.11.3
 
 During Live control the model can search by name, list a folder, inspect metadata, open or reveal an item, launch a specific app, open a document with an app, make folders, copy, move, rename or move an item to Trash. Use ordinary requests such as “Find the most recent PDF in Downloads” and “Put a copy in Documents.” There is no per-step prompt. The user can stop sharing locally. A file change already committed may persist.
 
@@ -272,8 +280,8 @@ Microphone capture has a bounded buffer separate from recognition. Idle gaps are
 
 # Launching with a saved API key
 
-Open **GlidePilot Start.app** in the 0.11.2 folder. You can drag that launcher to your Dock. Keep it beside the original GlidePilot.app. Launching GlidePilot.app directly skips the saved key.
+Open **GlidePilot Start.app** in the 0.11.3 folder. You can drag that launcher to your Dock. Keep it beside the original GlidePilot.app. Launching GlidePilot.app directly skips the saved key.
 
-The first save puts the key into the local Keychain under **GlidePilot OpenAI API key** and restarts 0.11.2. Later launches set OPENAI_API_KEY for a new instance of the verified 0.11.2 build. Child processes may inherit this variable. The launcher does not set a Mac-wide login variable or start a paid session. If you opened the bare app first, quit it before opening the launcher.
+The first save puts the key into the local Keychain under **GlidePilot OpenAI API key** and restarts 0.11.3. Later launches set OPENAI_API_KEY for a new instance of the verified 0.11.3 build. Child processes may inherit this variable. The launcher does not set a Mac-wide login variable or start a paid session. If you opened the bare app first, quit it before opening the launcher.
 
 To replace or forget the key, hold Option while opening GlidePilot Start until the management prompt appears. Removing the Keychain entry does not revoke the API key. Quit open copies of GlidePilot to clear their in-memory values.
