@@ -36,6 +36,21 @@ with subprocess.Popen([sys.executable,'-I',__file__,'--child'],stdout=subprocess
         s.visual=True
         assert focus_window(h)
         time.sleep(.2)
+        # A panel behind the editor must be masked only where it is visible.
+        panel=gui.CreateWindowEx(wc.WS_EX_NOACTIVATE,'Static','Panel',wc.WS_POPUP,
+                                 120,100,600,220,0,0,win32api.GetModuleHandle(None),None)
+        try:
+            gui.SetWindowPos(panel,h,120,100,600,220,wc.SWP_NOACTIVATE|wc.SWP_SHOWWINDOW)
+            time.sleep(.12)
+            raw=s.screen.grab()
+            left,top=did.bounds[:2]
+            mask=(16,23,34)
+            assert raw.getpixel((210-left,180-top))!=mask,'Foreground control was masked'
+            assert raw.getpixel((680-left,180-top))==mask,'Exposed panel was not masked'
+            print('Verified visible editor and masked panel in the same capture')
+        finally:
+            gui.DestroyWindow(panel)
+        time.sleep(.12)
         s.view=snapshot(s,{'kind':'observe'},0)
         assert s.view.pixels.size==did.size
         target=next(w for w in s.controls.windows.scan().values() if w.wid==h)

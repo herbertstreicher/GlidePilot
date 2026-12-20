@@ -11,7 +11,8 @@ import time
 
 if os.getenv('RUNNER_ENVIRONMENT')!='github-hosted' or os.getenv('GITHUB_ACTIONS')!='true':
     raise SystemExit('Requires a disposable hosted runner.')
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'GlidePilot'))
+root=Path(__file__).resolve().parent
+sys.path.insert(0,str(root if (root/'app.py').exists() else root.parent/'GlidePilot'))
 from winpilot.native import initialize,WindowsDesktop,gui,focus_window
 initialize()
 from winpilot import access,targets

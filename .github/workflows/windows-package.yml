@@ -29,4 +29,11 @@ jobs:
           New-Item -Path 'Portable test' -ItemType Directory
           tar.exe -xf package.zip -C 'Portable test'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Rehearse updating an extracted Preview 1 before releasing new binaries.
+          $app = 'Portable test/GlidePilot/app'
+          Copy-Item GlidePilot/live_desktop.py,GlidePilot/stream_panel.py,GlidePilot/visual_loop.py $app
+          Copy-Item GlidePilot/winpilot/*.py "$app/winpilot"
           python windows/verify_release.py 'Portable test/GlidePilot'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item windows/edge_check.py $app
+          & 'Portable test/GlidePilot/python/python.exe' -I -B "$app/edge_check.py"
