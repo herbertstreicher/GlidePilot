@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from live_desktop import DesktopSource, config
-from winpilot.protocol import configure, crop_box, local_path, validate_name, utf16_units
+from winpilot.protocol import panel_masks, configure, crop_box, local_path, validate_name, utf16_units
 from display_map import DesktopMap
 from file_service import Item
 import custom_instructions
@@ -32,6 +32,42 @@ class Contract(unittest.TestCase):
         session=s.session()
         self.assertIn(s.custom_instructions,session['instructions'])
         self.assertIn(s.custom_instructions,session['delegation']['responses']['instructions'])
+
+    def test_foreground_pixels_remain_visible_over_panel(self):
+        # Back windows never unmask the panel. Layered windows lack an opaque client area.
+        rows=[(1,10,0,(-40,0,70,60)),(2,13,0,(-40,0,70,60)),(3,11,0,(-50,0,80,80)),
+              (4,12,0,(-100,0,100,100))]
+        masks=list(panel_masks(rows,3,lambda h: (-40,15,30,60) if h==10 else None))
+        self.assertEqual(sum((r-l)*(b-t) for l,t,r,b in masks),80*80-70*45)
+        for x in range(-50,30):
+            for y in range(80):
+                masked=any(l<=x<r and t<=y<b for l,t,r,b in masks)
+                self.assertEqual(masked,x< -40 or y<15 or y>=60)
+
+    def test_control_references_are_scoped_to_the_returned_view(self):
+        from winpilot.targets import resolve
+        from action_sequence import parse
+        view=Mock(targets=(Mock(ref='C1_2',x=789,y=241),))
+        click=dict(kind='click',text='C1_2',app='Screen',x=0,y=0,delta=0)
+        entry=dict(kind='type',text='C1_2',app='Frontmost',x=0,y=0,delta=0)
+        raw=dict(actions=[click,entry])
+        plan=parse(resolve(raw,view))
+        self.assertEqual(plan['groups'][0][0],dict(click,x=789,y=241))
+        self.assertEqual(plan['groups'][1][0]['steps'][0]['text'],'C1_2')
+        self.assertEqual(click['x'],0)
+        for invalid in (None,Mock(targets=())):
+            with self.assertRaises(ValueError):resolve(raw,invalid)
+        with self.assertRaises(ValueError):resolve(dict(actions=[dict(click,x=55)]),view)
+
+    def test_coordinate_click_still_available(self):
+        from winpilot.targets import resolve
+        raw=dict(actions=[dict(kind='click',app='Detail',text='',x=256,y=511,delta=0)])
+        self.assertEqual(resolve(raw,None),raw)
+        settings=configure(config(True))['delegation']['responses']
+        self.assertIn('control IDs',settings['instructions'])
+        self.assertNotIn('For named controls prefer',settings['instructions'])
+        self.assertIn('C2_3',str(settings['tools'][0]))
+        self.assertNotIn('C2_3',str(config(True)))
 
     def test_paths(self):
         home=PureWindowsPath('C:/Users/Example')

@@ -55,7 +55,12 @@ async def check(hwnd):
     await asyncio.sleep(.45)
     assert gui.GetForegroundWindow()==hwnd
     # Fail loudly on automation binding errors even though production falls back to pixels.
-    rows=list(targets.cached_controls(hwnd))
+    for attempt in range(8):
+        rows=list(targets.cached_controls(hwnd))
+        if any(r[1]=='New draft' for r in rows):break
+        print('Waiting for browser accessibility',attempt,[(r[0],r[1][:24]) for r in rows[:10]],flush=True)
+        print('Hit',access.context(driver.foreground()[0],(170,110)),flush=True)
+        await asyncio.sleep(.3)
     assert any(r[1]=='New draft' for r in rows),rows[:10]
     class Channel:
         deadline=time.monotonic()+32
