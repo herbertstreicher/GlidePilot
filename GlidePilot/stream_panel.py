@@ -86,7 +86,9 @@ class StreamPanel:
         self.tools.place(x=2,y=103)
         self.start_btn=Button(self.home,'Start sharing',lambda:self.start(False),height=48,style='start',icon='play')
         self.start_btn.place(x=PAD,y=392)
-        self.privacy=label(self.home,'OpenAI gets screens, speech, file results and prefs.',12,MUTED,align='center')
+        privacy=('OpenAI gets screens, labels, speech, file results and prefs.' if host.WINDOWS
+                 else 'OpenAI gets screens, speech, file results and prefs.')
+        self.privacy=label(self.home,privacy,11 if host.WINDOWS else 12,MUTED,align='center')
         self.privacy.place(x=PAD,y=452,width=INNER)
         self.billing=label(self.home,'',12,MUTED,align='center')
         self.billing.place(x=PAD,y=471,width=INNER)

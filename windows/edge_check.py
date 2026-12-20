@@ -36,7 +36,8 @@ HTML="""<!doctype html><title>Offline draft fixture</title>
 function choose(item){toField.value=item.textContent;names.hidden=true;subject.focus()}
 document.addEventListener('input',()=>{
  if(toField.value==='River South' && subject.value==='Flight plan' && message.innerText==='Hello River')
-  document.title='Draft verified';
+  {document.title='Draft verified'; create.textContent='Draft verified';}
+ else create.textContent=JSON.stringify([toField.value,subject.value,message.innerText]);
 });
 </script>"""
 
@@ -54,14 +55,6 @@ async def check(hwnd):
     assert focus_window(hwnd)
     await asyncio.sleep(.45)
     assert gui.GetForegroundWindow()==hwnd
-    # Fail loudly on automation binding errors even though production falls back to pixels.
-    for attempt in range(8):
-        rows=list(targets.cached_controls(hwnd))
-        if any(r[1]=='New draft' for r in rows):break
-        print('Waiting for browser accessibility',attempt,[(r[0],r[1][:24]) for r in rows[:10]],flush=True)
-        print('Hit',access.context(driver.foreground()[0],(170,110)),flush=True)
-        await asyncio.sleep(.3)
-    assert any(r[1]=='New draft' for r in rows),rows[:10]
     class Channel:
         deadline=time.monotonic()+32
         def send(self,event):
@@ -84,6 +77,9 @@ async def check(hwnd):
         assert found[0].ref in channel.last['image']
         return step('click',found[0].ref)
     await issue(step('observe'))
+    if not any(t.label=='New draft' for t in source.view.targets):
+        print('First scan',channel.last['image'][:500])
+        print('UIA rows',list(targets.cached_controls(hwnd))[:15])
     create=click('New draft')
     await issue(create)
     try:targets.resolve({'actions':[create]},source.view)
@@ -92,7 +88,9 @@ async def check(hwnd):
     await issue(click('Recipient'),step('type','River'))
     await issue(click('River South'))
     await issue(click('Subject'),step('type','Flight plan'),click('Message body'),step('type','Hello River'))
-    assert 'Draft verified' in gui.GetWindowText(hwnd)
+    await asyncio.sleep(.15)
+    print('Fixture result',gui.GetWindowText(hwnd),[(r[0],r[1]) for r in targets.cached_controls(hwnd)][:22])
+    assert any(r[1]=='Draft verified' for r in targets.cached_controls(hwnd))
     print('Verified Edge draft, contact suggestions, subject and rich text through Live tool inputs.')
 
 

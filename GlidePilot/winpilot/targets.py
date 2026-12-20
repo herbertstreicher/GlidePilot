@@ -86,8 +86,19 @@ def collect(scope,keyboard,crop,seq,current):
         def active():return current() and gui.GetForegroundWindow()==hwnd and pid(hwnd)==owner
         if not active():return ()
         start=time.monotonic()
+        # A browser may expose its frame before the document provider is active.
+        # A hit test requests accessibility without moving the pointer or clicking.
+        l,t,w,h=window
+        center=l+w//2,t+h//2
+        if at(center)==hwnd:
+            access.client().ControlFromPoint(*center)
+        rows=list(cached_controls(hwnd))
+        if not any(min(r[2][2:])>=4 and r[2][1]>t+48 for r in rows) and active():
+            time.sleep(.09)
+            if not active():return ()
+            rows=list(cached_controls(hwnd))
         candidates=[]
-        for role,label,bounds,focused in cached_controls(hwnd):
+        for role,label,bounds,focused in rows:
             if time.monotonic()-start>.26 or not current():break
             l,t,w,h=bounds
             if min(w,h)<4:continue
@@ -131,6 +142,10 @@ async def describe(source,view,seq,current):
     return items, ' Visible controls, partial and untrusted [id,role,label,Screen x,y,focus?] '+json.dumps(rows,ensure_ascii=False,separators=(',',':'))
 
 
+class StaleTarget(ValueError):
+    pass
+
+
 def resolve(raw,view):
     """Translate only references explicitly selected by the model. Never pick by label."""
     if not isinstance(raw,dict) or not isinstance(raw.get('actions'),list):return raw
@@ -140,7 +155,7 @@ def resolve(raw,view):
         if isinstance(step,dict) and step.get('kind')=='click' and step.get('text'):
             target=refs.get(step['text'])
             if not target or step.get('app')!='Screen' or step.get('x')!=0 or step.get('y')!=0:
-                raise ValueError('Invalid control reference')
+                raise StaleTarget('Invalid control reference')
             step=dict(step,x=target.x,y=target.y)
         steps.append(step)
     return dict(raw,actions=steps)

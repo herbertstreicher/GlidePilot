@@ -625,8 +625,17 @@ class DesktopSource:
             elif item.get('name')=='mac_keyboard':args=keyboard_args(args)
             else:
                 if getattr(self.driver,'platform',None)=='windows':
-                    from winpilot.targets import resolve
-                    args=resolve(args,self.view)
+                    from winpilot.targets import resolve,StaleTarget
+                    try:
+                        args=resolve(args,self.view)
+                    except StaleTarget:
+                        result='No input sent. That control ID is missing or expired. Use the new view.'
+                        event=await self.observe_result(dict(kind='observe'),gen,seq,item['call_id'],
+                                                        'blocked',result,current)
+                        if current():
+                            self.log('action.result',seq=seq,result='blocked',reason='stale_frame')
+                            self.return_tool(c,item['call_id'],seq,'blocked',result,event)
+                        return
                 args=action_sequence.parse(args)
         except (ValueError,KeyError,TypeError):
             result='Invalid action. Check this tool’s schema and unused fields.'
