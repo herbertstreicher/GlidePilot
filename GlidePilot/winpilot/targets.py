@@ -35,7 +35,12 @@ def name(element):
 
 def match_at(point, role, label, bounds):
     """A label or rectangle alone cannot distinguish two adjacent controls."""
-    el=access.client().ControlFromPoint(*map(round,point))
+    api=access.client()
+    el=api.ControlFromPoint(*map(round,point))
+    # Some providers return the document for one frame while materializing a child.
+    # Only repeat the read. A different actual control must invalidate the reference.
+    if el and el.ControlType in (50030,50033):
+        el=api.ControlFromPoint(*map(round,point))
     for _ in range(5):
         if not el or el.IsPassword or not el.IsEnabled or el.IsOffscreen:return None
         if (ROLES.get(el.ControlType)==role and access.box(el)==bounds and name(el)==label):
@@ -47,8 +52,13 @@ def match_at(point, role, label, bounds):
 def unchanged(target, point):
     from .native import at,gui,pid
     try:
-        return (gui.GetForegroundWindow()==target.hwnd==at(point) and pid(target.hwnd)==target.owner
-                and match_at(point,target.role,target.label,target.bounds)==target.identity)
+        for delay in (0,.012,.025,.04):
+            if delay:time.sleep(delay)
+            if gui.GetForegroundWindow()!=target.hwnd or at(point)!=target.hwnd or pid(target.hwnd)!=target.owner:
+                return False
+            found=match_at(point,target.role,target.label,target.bounds)
+            if found is not None:return found==target.identity
+        return False
     except Exception:
         return False
 
@@ -93,8 +103,10 @@ def collect(scope,keyboard,crop,seq,current):
         if at(center)==hwnd:
             access.client().ControlFromPoint(*center)
         rows=list(cached_controls(hwnd))
-        if not any(min(r[2][2:])>=4 and r[2][1]>t+48 for r in rows) and active():
-            time.sleep(.09)
+        for delay in (.035,.055):
+            if any(min(r[2][2:])>=4 and r[2][1]>t+90 for r in rows):break
+            if not active():return ()
+            time.sleep(delay)
             if not active():return ()
             rows=list(cached_controls(hwnd))
         candidates=[]

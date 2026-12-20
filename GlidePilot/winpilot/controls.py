@@ -177,7 +177,7 @@ class WindowsControls(Controls):
                     return 'No recent control reference. Use observe.'
                 expected=target.owner,target.hwnd
                 pos=pointer(s.did,d.displays(),a)[1]
-                return visual.mouse(s,a,lambda:valid() and unchanged(target,pos),same_patch,ax_context,expected)
+                return visual.mouse(s,a,lambda:valid() and unchanged(target,pos) and valid(),same_patch,ax_context,expected)
             if name=='Detail':
                 if not s.view or not s.view.crop:return 'No recent detail view.'
                 a=validate(s.view.mapped(args))
