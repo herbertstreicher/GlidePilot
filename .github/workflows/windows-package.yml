@@ -21,19 +21,29 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $download = 'https://github.com/herbertstreicher/GlidePilot/releases/download/v0.11.3-windows-preview.1/GlidePilot-Windows-11-x64.zip'
+          $download = 'https://github.com/herbertstreicher/GlidePilot/releases/download/v0.11.3-windows-preview.2/GlidePilot-Windows-11-x64.zip'
           curl.exe --fail --location --retry 3 --output package.zip $download
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $actual = (Get-FileHash package.zip -Algorithm SHA256).Hash
-          if ($actual -ne '0f9906bff13af502b9830e439fba3355d25d28d25776192a717b7a928981b482') { throw 'Unexpected archive hash' }
+          if ($actual -ne '7f4d85021b0ba1defac71b4dea0dc9f846df23b8314efc54c378efaa1a134abf') { throw 'Unexpected archive hash' }
           New-Item -Path 'Portable test' -ItemType Directory
           tar.exe -xf package.zip -C 'Portable test'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # Rehearse Preview 1 upgrades with the same preflight as the application.
           $app = 'Portable test/GlidePilot/app'
-          Copy-Item GlidePilot/live_desktop.py,GlidePilot/stream_panel.py,GlidePilot/visual_loop.py $app
-          Copy-Item GlidePilot/winpilot/*.py "$app/winpilot"
           python windows/verify_release.py 'Portable test/GlidePilot'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $patch = $download.Replace('GlidePilot-Windows-11-x64.zip','GlidePilot-Windows-Preview1-to-2.zip')
+          curl.exe --fail --location --retry 3 --output update.zip $patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash update.zip -Algorithm SHA256).Hash -ne '9cd9230146b5c4ced16b158cbcb0b6d12b7480d9f9218e7da072af5f3e6670d1') { throw 'Unexpected update hash' }
+          New-Item -Path 'Updated files' -ItemType Directory
+          tar.exe -xf update.zip -C 'Updated files'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem 'Updated files' -Recurse -File | ForEach-Object {
+            $full = $_.FullName.Replace('Updated files','Portable test')
+            if ((Get-FileHash $full).Hash -ne (Get-FileHash $_.FullName).Hash) { throw 'Update mismatch' }
+          }
+          Write-Output 'Verified update files against the complete package'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item windows/edge_check.py $app
           & 'Portable test/GlidePilot/python/python.exe' -I -B "$app/edge_check.py"
