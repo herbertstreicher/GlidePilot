@@ -117,7 +117,7 @@ async def check(hwnd):
     await issue(click('River South'))
     await issue(click('Subject'),step('type','Flight plan'),click('Message body'),step('type','Hello River'))
     await asyncio.sleep(.15)
-    print('Fixture result',gui.GetWindowText(hwnd),[(r[0],r[1]) for r in targets.cached_controls(hwnd)][:22])
+    print('Fixture result',ascii(gui.GetWindowText(hwnd)))
     assert any(r[1]=='Draft verified' for r in targets.cached_controls(hwnd))
     print('Verified Edge draft, contact suggestions, subject and rich text through Live tool inputs.')
 
