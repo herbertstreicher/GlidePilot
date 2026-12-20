@@ -19,7 +19,7 @@ from desktop import Frame, contains, display_for_rect, encoded
 from display_map import stable, DesktopMap
 from live_api import LiveError
 from . import input as events
-from .protocol import crop_box
+from .protocol import crop_box,panel_masks
 
 user=events.user
 dwm=c.WinDLL('dwmapi')
@@ -95,6 +95,16 @@ def focus_window(hwnd):
     return False
 
 
+def client_rect(hwnd):
+    try:
+        if gui.GetWindowLong(hwnd,wc.GWL_EXSTYLE) & (wc.WS_EX_LAYERED | wc.WS_EX_TRANSPARENT):
+            return None
+        l,t,r,b=gui.GetClientRect(hwnd)
+        return (*gui.ClientToScreen(hwnd,(l,t)),*gui.ClientToScreen(hwnd,(r,b)))
+    except pywintypes.error:
+        return None
+
+
 class Capture:
     def __init__(self,driver,scope):
         self.driver,self.scope=driver,scope
@@ -109,9 +119,8 @@ class Capture:
             if raw.size!=(w,h) or not stable(scope,monitors()):
                 raise LiveError('Display changed. Sharing ended.')
             # Always mask our own UI even when a capture backend ignores the exclusion flag.
-            for owner,_,_,(l,t,bw,bh) in self.driver.window_stack():
-                if owner==os.getpid():
-                    ImageDraw.Draw(raw).rectangle((l-x,t-y,l-x+bw,t-y+bh),fill='#101722')
+            for l,t,r,b in panel_masks(self.driver.window_stack(),os.getpid(),client_rect):
+                ImageDraw.Draw(raw).rectangle((l-x,t-y,r-x-1,b-y-1),fill='#101722')
             return raw
 
     def get(self):

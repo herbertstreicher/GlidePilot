@@ -39,3 +39,5 @@ jobs:
         if: always()
         working-directory: GlidePilot
         run: python ../windows/runner_check.py
+      - name: Offline browser draft and autocomplete
+        run: python windows/edge_check.py

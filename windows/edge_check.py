@@ -1,0 +1,110 @@
+"""Exercise the Live tool transport on a disposable, local Edge form. No account or mail."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+if os.getenv('RUNNER_ENVIRONMENT')!='github-hosted' or os.getenv('GITHUB_ACTIONS')!='true':
+    raise SystemExit('Requires a disposable hosted runner.')
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'GlidePilot'))
+from winpilot.native import initialize,WindowsDesktop,gui,focus_window
+initialize()
+from winpilot import access,targets
+from live_desktop import DesktopSource
+from display_map import DesktopMap
+
+HTML="""<!doctype html><title>Offline draft fixture</title>
+<meta charset=utf-8>
+<style>body{font:20px sans-serif;margin:30px}input,button,[contenteditable]{font:inherit;padding:9px;display:block;margin:10px;width:370px;border:1px solid}
+[hidden]{display:none} [contenteditable]{height:70px}</style>
+<button id="create" onclick="panel.hidden=false;toField.focus()">New draft</button>
+<div id="panel" hidden>
+<input aria-label="Recipient" id="toField" oninput="names.hidden=this.value!=='River'">
+<div id="names" hidden role="listbox" aria-label="Suggestions">
+<div role=option onclick="choose(this)">River North</div>
+<div role=option onclick="choose(this)">River South</div></div>
+<input aria-label="Subject" id="subject">
+<div role=textbox aria-label="Message body" contenteditable="true" id="message"></div>
+<input type=password aria-label="Excluded secret">
+</div>
+<script>
+function choose(item){toField.value=item.textContent;names.hidden=true;subject.focus()}
+document.addEventListener('input',()=>{
+ if(toField.value==='River South' && subject.value==='Flight plan' && message.innerText==='Hello River')
+  document.title='Draft verified';
+});
+</script>"""
+
+
+def step(kind,text=''):
+    return dict(kind=kind,app='Screen' if kind=='click' else 'Frontmost',text=text,x=0,y=0,delta=0)
+
+
+async def check(hwnd):
+    driver=WindowsDesktop()
+    layout=DesktopMap(driver.displays())
+    source=DesktopSource(driver,layout,None,True,lambda *_:None,threading.Event())
+    source.visual=True
+    source.screen=driver.create_capture(layout)
+    assert focus_window(hwnd)
+    await asyncio.sleep(.45)
+    assert gui.GetForegroundWindow()==hwnd
+    # Fail loudly on automation binding errors even though production falls back to pixels.
+    rows=list(targets.cached_controls(hwnd))
+    assert any(r[1]=='New draft' for r in rows),rows[:10]
+    class Channel:
+        deadline=time.monotonic()+32
+        def send(self,event):
+            if event['type']=='response.item.create':
+                content=event['item']['output']
+                self.last=json.loads(content[0]['text'] if isinstance(content,list) else content)
+    channel=Channel()
+    async def issue(*steps):
+        seq=len(source.calls)+1
+        source.calls.add(seq)
+        item={'name':'mac_control','arguments':json.dumps(dict(actions=steps)),'call_id':str(seq)}
+        await source.issue(channel,item,0,seq,source.cancel)
+        print(seq,channel.last['result'][:140],flush=True)
+        assert channel.last['status'] in ('observed','delivered'),channel.last['result'][:280]
+        assert 'Excluded secret' not in channel.last['image']
+    def click(label):
+        items=source.view.targets
+        found=[t for t in items if t.label==label]
+        assert len(found)==1,[(t.label,t.role) for t in items]
+        assert found[0].ref in channel.last['image']
+        return step('click',found[0].ref)
+    await issue(step('observe'))
+    create=click('New draft')
+    await issue(create)
+    try:targets.resolve({'actions':[create]},source.view)
+    except ValueError:pass
+    else:raise AssertionError('An expired control ID was accepted')
+    await issue(click('Recipient'),step('type','River'))
+    await issue(click('River South'))
+    await issue(click('Subject'),step('type','Flight plan'),click('Message body'),step('type','Hello River'))
+    assert 'Draft verified' in gui.GetWindowText(hwnd)
+    print('Verified Edge draft, contact suggestions, subject and rich text through Live tool inputs.')
+
+
+edge=next(p for folder in ('ProgramFiles(x86)','ProgramFiles') if
+          (p:=Path(os.environ[folder])/'Microsoft/Edge/Application/msedge.exe').exists())
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+    root=Path(folder)
+    page=root/'draft.html'
+    page.write_text(HTML,encoding='utf-8')
+    browser=subprocess.Popen([edge,'--user-data-dir='+str(root/'profile'),'--no-first-run',
+                              '--no-default-browser-check','--app='+page.as_uri(),'--window-size=850,700'])
+    try:
+        for _ in range(100):
+            windows=[h for _,h,_,_ in WindowsDesktop().window_stack() if 'Offline draft fixture' in gui.GetWindowText(h)]
+            if windows:break
+            time.sleep(.15)
+        assert windows,'Edge fixture did not start'
+        asyncio.run(check(windows[0]))
+    finally:
+        browser.terminate()

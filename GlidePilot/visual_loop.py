@@ -88,6 +88,7 @@ class View:
     keyboard: tuple | None
     crop: tuple | None = None
     detail: Image.Image | None = None
+    targets: tuple = ()
 
     def mapped(self, args):
         if not self.crop or args['kind'] not in POINTERS:

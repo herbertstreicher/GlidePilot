@@ -21,7 +21,20 @@ def configure(session):
     backend=session['delegation'].get('responses')
     if backend:
         backend['tools']=json.loads(translate(json.dumps(backend['tools'])))
-        backend['instructions']=translate(backend['instructions']) + (
+        properties=backend['tools'][0]['parameters']['properties']['actions']['items']['properties']
+        properties['text']['description']+=(
+            ' For click, optionally supply a current control ID like C2_3 as text with app Screen and x=y=0. '
+            'For a coordinate click use empty text.')
+        # A partial accessibility tree is useful evidence, never a list of allowed actions.
+        instructions=translate(backend['instructions'])
+        instructions=instructions.replace(
+            'For named controls prefer activate_control or search_field by unique app or @ref. Use inspect_controls for ambiguity, visual tools if unavailable.',
+            'Choose controls by meaning from the image and current visible control IDs. '
+            'Click a listed control with kind click, app Screen, text equal to its ID, x=y=0. '
+            'Use an ordinary coordinate click for anything missing. IDs expire after each result. '
+            'You can combine a control click and typing. For autocomplete, type the query, inspect the suggestions '
+            'and choose the intended match before proceeding. Never guess personal details.')
+        backend['instructions']=instructions + (
             ' This is Windows 11. Use Windows shortcuts like ctrl+l, alt+left, win+e, '
             'and alt+f4. Use Screen for taskbar, flyouts and desktop clicks. '
             'Never type commands into a shell or Run dialog to automate a task. '
@@ -61,3 +74,31 @@ def crop_box(size,crop):
 def utf16_units(text):
     data=text.encode('utf-16-le')
     return [a+(b<<8) for a,b in zip(data[::2],data[1::2])]
+
+
+def panel_masks(rows, own_pid, client_rect):
+    """Only blank GlidePilot regions that can still be seen in desktop z-order."""
+    covers=[]
+    for owner,hwnd,_,box in rows:
+        if owner!=own_pid:
+            covers.append((hwnd,box))
+            continue
+        x,y,w,h=box
+        pieces=[(x,y,x+w,y+h)]
+        for handle,(l,t,width,height) in covers:
+            if not pieces:break
+            if l>=x+w or t>=y+h or l+width<=x or t+height<=y:continue
+            cover=client_rect(handle)
+            if not cover:continue
+            a,b,c,d=cover
+            remaining=[]
+            for left,top,right,bottom in pieces:
+                u,v,r,s=max(left,a),max(top,b),min(right,c),min(bottom,d)
+                if u>=r or v>=s:
+                    remaining.append((left,top,right,bottom))
+                    continue
+                remaining.extend(p for p in ((left,top,right,v),(left,s,right,bottom),
+                                               (left,v,u,s),(r,v,right,s))
+                                 if p[0]<p[2] and p[1]<p[3])
+            pieces=remaining
+        yield from pieces

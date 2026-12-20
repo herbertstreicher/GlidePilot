@@ -465,6 +465,12 @@ class DesktopSource:
         basis=('Detail crop [x,y,width,height] in Screen units '+str(view.crop)+
                '. Use app Detail on this image. The view remains selected. Use observe to zoom out.' if view.crop else
                'Screen image includes all displays. Use app Screen for positions.')
+        if getattr(self.driver,'platform',None)=='windows':
+            from dataclasses import replace
+            from winpilot.targets import describe
+            targets,extra=await describe(self,view,seq,current)
+            view=replace(view,targets=targets)
+            basis+=extra
         if self.resume_crop:
             when,crop,keyboard=self.resume_crop
             self.resume_crop=None
@@ -617,7 +623,11 @@ class DesktopSource:
                 args=drag_args(args)
             elif item.get('name')=='mac_files':args=file_args(args)
             elif item.get('name')=='mac_keyboard':args=keyboard_args(args)
-            else:args=action_sequence.parse(args)
+            else:
+                if getattr(self.driver,'platform',None)=='windows':
+                    from winpilot.targets import resolve
+                    args=resolve(args,self.view)
+                args=action_sequence.parse(args)
         except (ValueError,KeyError,TypeError):
             result='Invalid action. Check this tool’s schema and unused fields.'
             outcome,reason='blocked','invalid_action'

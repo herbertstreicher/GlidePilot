@@ -170,6 +170,14 @@ class WindowsControls(Controls):
             return 'Requested HTTPS navigation. Verify the result.'
         if k in visual.POINTERS:
             expected=None
+            if k=='click' and args['text']:
+                from .targets import unchanged
+                target=next((t for t in s.view.targets if t.ref==args['text']),None) if s.view else None
+                if not target or (target.x,target.y)!=(a.x,a.y) or name!='Screen':
+                    return 'No recent control reference. Use observe.'
+                expected=target.owner,target.hwnd
+                pos=pointer(s.did,d.displays(),a)[1]
+                return visual.mouse(s,a,lambda:valid() and unchanged(target,pos),same_patch,ax_context,expected)
             if name=='Detail':
                 if not s.view or not s.view.crop:return 'No recent detail view.'
                 a=validate(s.view.mapped(args))
