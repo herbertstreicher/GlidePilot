@@ -53,6 +53,9 @@ async def check(hwnd):
     driver=WindowsDesktop()
     layout=DesktopMap(driver.displays())
     source=DesktopSource(driver,layout,None,True,lambda *_:None,threading.Event())
+    def record(event,**data):
+        if event in ('controls.scan','windows.error'):print(event,data)
+    source.record=record
     source.visual=True
     source.screen=driver.create_capture(layout)
     assert focus_window(hwnd)

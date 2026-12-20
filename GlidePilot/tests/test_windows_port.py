@@ -59,6 +59,21 @@ class Contract(unittest.TestCase):
             with self.assertRaises(ValueError):resolve(raw,invalid)
         with self.assertRaises(ValueError):resolve(dict(actions=[dict(click,x=55)]),view)
 
+    def test_transient_document_hit_and_replaced_control(self):
+        from winpilot.targets import Target, unchanged
+        fixture=Target('C1_1',5,42,(5,(11,)),'button','Draft',(0,0,70,20),10,10,False)
+        native=Mock()
+        native.at.return_value=native.gui.GetForegroundWindow.return_value=42
+        native.pid.return_value=5
+        with patch.dict(sys.modules,{'winpilot.native':native}),patch('winpilot.targets.match_at') as hit:
+            hit.side_effect=[None,fixture.identity]
+            self.assertTrue(unchanged(fixture,(10,10)))
+            hit.side_effect=[(5,(12,)),fixture.identity]
+            self.assertFalse(unchanged(fixture,(10,10)))
+            native.at.return_value=44
+            self.assertFalse(unchanged(fixture,(10,10)))
+            self.assertEqual(hit.call_count,3)
+
     def test_coordinate_click_still_available(self):
         from winpilot.targets import resolve
         raw=dict(actions=[dict(kind='click',app='Detail',text='',x=256,y=511,delta=0)])

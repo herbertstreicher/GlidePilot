@@ -95,7 +95,8 @@ def collect(scope,keyboard,crop,seq,current):
         owner,(hwnd,window)=keyboard
         def active():return current() and gui.GetForegroundWindow()==hwnd and pid(hwnd)==owner
         if not active():return ()
-        start=time.monotonic()
+        # Initializing the COM bindings is a one-time cost, outside the scan budget.
+        access.client().GetRootControl()
         # A browser may expose its frame before the document provider is active.
         # A hit test requests accessibility without moving the pointer or clicking.
         l,t,w,h=window
@@ -103,7 +104,7 @@ def collect(scope,keyboard,crop,seq,current):
         if at(center)==hwnd:
             access.client().ControlFromPoint(*center)
         rows=list(cached_controls(hwnd))
-        for delay in (.035,.055):
+        for delay in (.04,.075,.09):
             if any(min(r[2][2:])>=4 and r[2][1]>t+90 for r in rows):break
             if not active():return ()
             time.sleep(delay)
@@ -111,7 +112,7 @@ def collect(scope,keyboard,crop,seq,current):
             rows=list(cached_controls(hwnd))
         candidates=[]
         for role,label,bounds,focused in rows:
-            if time.monotonic()-start>.26 or not current():break
+            if not current():break
             l,t,w,h=bounds
             if min(w,h)<4:continue
             center=l+w//2,t+h//2
@@ -120,9 +121,10 @@ def collect(scope,keyboard,crop,seq,current):
             if not (0<=x<=1000 and 0<=y<=1000) or (crop and not contains(crop,(x,y))):continue
             priority=0 if focused else 1 if role in ('edit','combo','option') else 2 if role=='button' else 3
             candidates.append((priority,role,label,bounds,x,y,focused))
+        ready=time.monotonic()
         targets=[]
         for _,role,label,bounds,x,y,focused in sorted(candidates,key=lambda row:row[0]):
-            if len(targets)>=24 or time.monotonic()-start>.31 or not active():break
+            if len(targets)>=24 or time.monotonic()-ready>.18 or not active():break
             pos=pointer(scope,scope.layout,Point(x,y))[1]
             if not pos or not contains(bounds,pos) or at(pos)!=hwnd:continue
             try:identity=match_at(pos,role,label,bounds)
@@ -144,7 +146,9 @@ async def describe(source,view,seq,current):
     if not view.keyboard or not view.keyboard[1] or _lock.locked():return (), ''
     start=time.monotonic()
     try:
-        items=await asyncio.wait_for(asyncio.to_thread(collect,source.did,view.keyboard,view.crop,seq,current),.36)
+        timeout=.46 if getattr(source,'_uia_ready',False) else 1.25
+        items=await asyncio.wait_for(asyncio.to_thread(collect,source.did,view.keyboard,view.crop,seq,current),timeout)
+        source._uia_ready=True
     except Exception as exc:
         source.log('windows.error',exc=exc)
         return (), ''
