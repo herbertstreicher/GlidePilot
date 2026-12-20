@@ -2,7 +2,7 @@ name: Windows preview archive
 on:
   push:
     branches: [windows-11-preview]
-    paths: ['.github/workflows/windows-package.yml', 'windows/verify_release.py']
+    paths: ['.github/workflows/windows-package.yml', 'windows/verify_release.py', 'windows/edge_check.py']
   workflow_dispatch:
 permissions:
   contents: read

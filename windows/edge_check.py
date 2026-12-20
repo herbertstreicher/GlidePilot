@@ -56,8 +56,16 @@ async def check(hwnd):
     source=DesktopSource(driver,layout,None,True,lambda *_:None,threading.Event())
     def record(event,**data):
         if event in ('controls.scan','windows.error'):print(event,data)
+        if event=='windows.error':
+            import traceback
+            for frame in sys._current_frames().values():
+                stack=traceback.extract_stack(frame)
+                if any('targets.py' in str(entry) for entry in stack):
+                    print('Scan stack',[(Path(f.filename).name,f.name,f.lineno) for f in stack[-13:]],flush=True)
     source.record=record
+    print('Starting preflight',flush=True)
     await asyncio.to_thread(source.prepare_desktop)
+    print('Preflight loaded',flush=True)
     assert focus_window(hwnd)
     await asyncio.sleep(.45)
     assert gui.GetForegroundWindow()==hwnd
@@ -95,6 +103,7 @@ async def check(hwnd):
         assert len(found)==1,[(t.label,t.role) for t in items]
         assert found[0].ref in channel.last['image']
         return step('click',found[0].ref)
+    print('Observing',flush=True)
     await issue(step('observe'))
     if not any(t.label=='New draft' for t in source.view.targets):
         print('First scan',channel.last['image'][:500])
