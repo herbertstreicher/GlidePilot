@@ -69,7 +69,20 @@ async def check(hwnd):
         seq=len(source.calls)+1
         source.calls.add(seq)
         item={'name':'mac_control','arguments':json.dumps(dict(actions=steps)),'call_id':str(seq)}
+        before=source.view
         await source.issue(channel,item,0,seq,source.cancel)
+        if channel.last['status']=='blocked' and before:
+            from winpilot.native import at
+            from visual_loop import hit
+            from display_map import pointer
+            for t in before.targets:
+                if t.ref!=steps[0]['text']:continue
+                display,point=pointer(layout,driver.displays(),t)
+                print('Bound target',t,'point',point,'HWND',at(point),'front',gui.GetForegroundWindow())
+                print('Before',hit(before.rows,point,display,driver),'after',hit(source.view.rows,point,display,driver))
+                print('New targets',[q for q in source.view.targets if q.label==t.label])
+                print('At point',access.context(t.owner,point),'runtime',targets.match_at(point,t.role,t.label,t.bounds))
+                print('Keyboard',before.keyboard,source.view.keyboard)
         print(seq,channel.last['result'][:100],len(source.view.targets),'visible targets',flush=True)
         assert channel.last['status'] in ('observed','delivered'),channel.last['result'][:280]
         assert 'Excluded secret' not in channel.last['image']
