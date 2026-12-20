@@ -57,8 +57,7 @@ async def check(hwnd):
     def record(event,**data):
         if event in ('controls.scan','windows.error'):print(event,data)
     source.record=record
-    source.visual=True
-    source.screen=driver.create_capture(layout)
+    await asyncio.to_thread(source.prepare_desktop)
     assert focus_window(hwnd)
     await asyncio.sleep(.45)
     assert gui.GetForegroundWindow()==hwnd

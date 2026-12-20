@@ -29,7 +29,7 @@ jobs:
           New-Item -Path 'Portable test' -ItemType Directory
           tar.exe -xf package.zip -C 'Portable test'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # Rehearse updating an extracted Preview 1 before releasing new binaries.
+          # Rehearse Preview 1 upgrades with the same preflight as the application.
           $app = 'Portable test/GlidePilot/app'
           Copy-Item GlidePilot/live_desktop.py,GlidePilot/stream_panel.py,GlidePilot/visual_loop.py $app
           Copy-Item GlidePilot/winpilot/*.py "$app/winpilot"

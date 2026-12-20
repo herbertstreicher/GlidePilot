@@ -303,12 +303,21 @@ class DesktopSource:
                         duration_ms=int((time.monotonic()-self.delegated_at)*1000))
         self.record(event,**values)
 
-    def prepare(self):
+    def prepare_desktop(self):
         if getattr(self.driver,'platform',None)=='windows':
             self.screen=self.driver.create_capture(self.did)
+            if self.actions:
+                # Initialize COM and generated UIA bindings once before Live billing.
+                # Do not enumerate controls or hold up an individual model action.
+                from winpilot.access import client
+                try:client().GetRootControl()
+                except Exception as exc:self.log('windows.error',exc=exc)
         else:
             self.screen=DesktopCapture(self.driver,self.did) if isinstance(self.did,DesktopMap) else Display(self.did)
         self.visual=self.actions and isinstance(self.did,DesktopMap)
+
+    def prepare(self):
+        self.prepare_desktop()
         image=self.screen.get() # local preflight before billing
         self.log('display.ready',displays=len(self.did.layout) if isinstance(self.did,DesktopMap) else 1,width=image.width,height=image.height)
         if self.stop.is_set(): return
