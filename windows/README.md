@@ -13,6 +13,12 @@ This preview shares the build 44 Live session, speech, action sequencing and int
 7. Choose the session length and optional action model from the Session menu. Control my PC is off by default. With it on, nearby speech can control apps, send messages and change files without another prompt. Choose Start sharing only when ready for API charges. All active displays and microphone speech go to OpenAI. Control adds detailed views, control labels and file metadata. Keep private material off both displays.
 8. End & mute stops sharing locally. Escape works while the GlidePilot window has focus. Avoid elevated windows, security prompts and password fields.
 
+## Navigation in Preview 2
+
+While sharing with control enabled, GlidePilot includes a short list of visible controls from the foreground window alongside tool screenshots. The model can use these labels, focus state and temporary IDs to choose buttons, suggestions or fields. Windows verifies the selected control again at click time. Controls can be missing, especially while a page loads. The model can still use coordinates. Control labels are sent to OpenAI and may include personal information. GlidePilot excludes password controls from the list.
+
+To try the update, close Preview 1 and extract the complete Preview 2 archive into its own folder. Launch the new executable and update any shortcuts. Settings and previously saved credentials for the same Windows user remain in place. Mac preferences and credentials stay on the Mac.
+
 ## Test the laptop
 
 Run Check Windows.cmd to check imports, the interface, monitor discovery and microphone enumeration without starting a session. For offline speech, turn on Control my PC and choose Session → Start Local Navigation. Try “Open Notepad” or “Page down”. This mode uses the included English speech model and a limited set of navigation commands. End it before starting Live.

@@ -22,7 +22,7 @@ HTML="""<!doctype html><title>Offline draft fixture</title>
 <meta charset=utf-8>
 <style>body{font:20px sans-serif;margin:30px}input,button,[contenteditable]{font:inherit;padding:9px;display:block;margin:10px;width:370px;border:1px solid}
 [hidden]{display:none} [contenteditable]{height:70px}</style>
-<button id="create" onclick="panel.hidden=false;toField.focus()">New draft</button>
+<button id="create" style="height:50px;overflow:hidden;white-space:nowrap"  onclick="panel.hidden=false;toField.focus()">New draft</button>
 <div id="panel" hidden>
 <input aria-label="Recipient" id="toField" oninput="names.hidden=this.value!=='River'">
 <div id="names" hidden role="listbox" aria-label="Suggestions">
@@ -34,6 +34,9 @@ HTML="""<!doctype html><title>Offline draft fixture</title>
 </div>
 <script>
 function choose(item){toField.value=item.textContent;names.hidden=true;subject.focus()}
+for(let i=0;i<150;i++){
+ const a=document.createElement('button');a.textContent='Archive item '+i;document.body.append(a);
+}
 document.addEventListener('input',()=>{
  if(toField.value==='River South' && subject.value==='Flight plan' && message.innerText==='Hello River')
   {document.title='Draft verified'; create.textContent='Draft verified';}
@@ -67,7 +70,7 @@ async def check(hwnd):
         source.calls.add(seq)
         item={'name':'mac_control','arguments':json.dumps(dict(actions=steps)),'call_id':str(seq)}
         await source.issue(channel,item,0,seq,source.cancel)
-        print(seq,channel.last['result'][:140],flush=True)
+        print(seq,channel.last['result'][:100],len(source.view.targets),'visible targets',flush=True)
         assert channel.last['status'] in ('observed','delivered'),channel.last['result'][:280]
         assert 'Excluded secret' not in channel.last['image']
     def click(label):
@@ -101,7 +104,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     page=root/'draft.html'
     page.write_text(HTML,encoding='utf-8')
     browser=subprocess.Popen([edge,'--user-data-dir='+str(root/'profile'),'--no-first-run',
-                              '--no-default-browser-check','--app='+page.as_uri(),'--window-size=850,700'])
+                              '--no-default-browser-check','--new-window',page.as_uri(),'--window-size=850,700'])
     try:
         for _ in range(100):
             windows=[h for _,h,_,_ in WindowsDesktop().window_stack() if 'Offline draft fixture' in gui.GetWindowText(h)]
