@@ -34,10 +34,13 @@ class Item:
 def read(ax,el,role=None):
     role=role or attribute(ax,el,'AXRole')
     if role not in ROLES: return
-    if 'secure' in str(attribute(ax,el,'AXSubrole') or '').lower(): return
+    subrole=attribute(ax,el,'AXSubrole')
+    if 'secure' in str(subrole or '').lower(): return
     box=rect(ax,el)
     if not box or min(box[2:])<3 or attribute(ax,el,'AXHidden') or attribute(ax,el,'AXEnabled')==False:return
     name=label(ax,el)
+    if not name and (role=='AXSearchField' or subrole=='AXSearchField'):
+        name='Search'
     if not name or re.search(r'@|https?://|[0-9]{7,}',name): return
     state=''
     if role in ('AXCheckBox','AXSwitch','AXRadioButton'):
@@ -59,12 +62,12 @@ def hit(d,w,item):
         if node is None:return False
     return False
 
-def visible(d,win,w,frame,valid,query,fields_only=False,stats=None):
+def visible(d,win,w,frame,valid,query,fields_only=False,stats=None,*,budget=2.4):
     """Breadth first, prefer the visible part of web areas. No field values or message text."""
     ax=d.ax
     if stats is None:stats={}
     stats.update(web_areas=0,headings=0,fields=0,matched_labels=0,missed_hits=0)
-    end=time.monotonic()+2.4
+    end=time.monotonic()+budget
     todo=deque([win])
     result=[]
     seen=set()
@@ -157,6 +160,26 @@ def search(d,s,w,item,frame,query,valid,active,cancel):
     s.log('search.submitted',display_id=w.display[0],matched=True)
     return 'Delivered search to the verified search field. Wait for the results and check the scope before taking further action.'
 
+def expose_controls(s,pid,valid,cancel):
+    """Ask the active app for its accessibility tree when controls are absent."""
+    d=s.driver
+    ax=d.ax
+    def allowed():
+        return (not cancel.is_set() and valid() and d.foreground()[0]==pid
+                and pid!=d.own_pid and d.input_allowed(pid))
+    if not allowed():return False
+    app=ax.AXUIElementCreateApplication(pid)
+    try:
+        if attribute(ax,app,'AXManualAccessibility'):return False
+        if not allowed():return False
+        rc=ax.AXUIElementSetAttributeValue(app,'AXManualAccessibility',True)
+    except (TypeError,ValueError,AttributeError,RuntimeError):
+        return False
+    if rc!=0:return False
+    s.log('controls.enable',generation=s.generation)
+    return not cancel.wait(.09) and allowed()
+
+
 def operate(s,index,args,valid,matches,snapshot,cancel):
     d=s.driver
     ax=d.ax
@@ -166,6 +189,14 @@ def operate(s,index,args,valid,matches,snapshot,cancel):
     w=index.resolve(args['app'],matches)
     if not w:return 'Position does not identify a current window. Observe again.'
     if not d.input_allowed(w.pid):return 'No action authorized.'
+    direct_chat=False
+    if act:
+        from chat_route import chat_app, ROUTE
+        chat=chat_app(d,w.pid,w.name)
+        direct_chat=chat and getattr(s,'model_chat',False) is True
+        if chat and not direct_chat and (searching or s.controls.chat.locks(w.pid)
+                                      or query.casefold().startswith(('send','submit'))):
+            return ROUTE
     def active():
         return d.input_allowed(w.pid) and d.foreground()[0]==w.pid and d.front_window(w.pid)==(w.wid,w.box)
     if not active():
@@ -179,8 +210,16 @@ def operate(s,index,args,valid,matches,snapshot,cancel):
     win=native_window(d,w)
     if win is None or pending_sheet(ax,win):return 'Focus changed. Check for a dialog.'
     stats={}
-    lookup='search' if searching else query
+    # A native search field may have a localized label or a title like
+    # 'Find'. Inspect the role and subrole before filtering on English text.
+    lookup='' if searching else query
     items,partial=visible(d,win,w,frame,valid,lookup,fields_only=searching,stats=stats)
+    if not valid() or not active():return 'Focus changed. Observe again.'
+    if (not partial and not stats['fields'] and not stats['web_areas'] and len(items)<=1
+            and expose_controls(s,w.pid,lambda:valid() and active(),cancel)):
+        win=native_window(d,w)
+        if win is None or pending_sheet(ax,win):return 'Focus changed. Check for a dialog.'
+        items,partial=visible(d,win,w,frame,valid,lookup,fields_only=searching,stats=stats)
     if not valid() or not active():return 'Focus changed. Observe again.'
     s.log('controls.scan',display_id=w.display[0],count=len(items),partial=partial,**stats)
     rows=[[i.name,i.role[2:],i.state,*normalize(i.box,frame.bounds)] for i in items[:50]]
@@ -189,11 +228,17 @@ def operate(s,index,args,valid,matches,snapshot,cancel):
     if not act:return 'Observed controls in '+w.ref+'.'+details
     exact=[i for i in items if i.name.casefold()==query.casefold()]
     if searching:
-        exact=[i for i in items if i.role in FIELDS and re.search(r'\bsearch\b',i.name,re.I)
+        exact=[i for i in items if i.role in FIELDS and
+               (i.role=='AXSearchField' or attribute(ax,i.el,'AXSubrole')=='AXSearchField'
+                or re.search(r'\bsearch\b',i.name,re.I))
                and not re.search(r'address|url|location|website|password|credential|code|omnibox|smart search field|search (?:the )?web\b',i.name,re.I)
                and attribute(ax,i.el,'AXIdentifier')!='WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD']
     if len(exact)!=1 or partial:
-        return 'Visible label is ambiguous or unavailable. Inspect controls or use a verified visible point.'+details
+        if searching:
+            return ('Visible label does not identify one verified search field. No input sent. '
+                    'Use the current image or a keyboard shortcut with mac_keyboard. '
+                    'Retry search_field only if the field changes.'+details)
+        return 'Visible label is ambiguous or unavailable. Use the listed coordinates if clear.'+details
     item=exact[0]
     if not valid() or not active() or not near(rect(ax,win),w.box) or pending_sheet(ax,win):
         return 'Focus changed. Observe again.'
@@ -202,9 +247,12 @@ def operate(s,index,args,valid,matches,snapshot,cancel):
         return 'Visible label or position changed. Inspect controls again.'
     is_field=item.role in FIELDS
     if is_field and item.state=='focused':
-        if searching:return search(d,s,w,item,frame,query,valid,active,cancel)
+        if searching:
+            if direct_chat:s.controls.chat.direct(s,w.pid,args['kind'])
+            return search(d,s,w,item,frame,query,valid,active,cancel)
         return 'Verified field is already focused.'
     if not valid():return 'Cancelled.'
+    if direct_chat:s.controls.chat.direct(s,w.pid,args['kind'])
     s.log('input.sending',kind='activate_control',display_id=w.display[0])
     err=(ax.AXUIElementSetAttributeValue(item.el,'AXFocused',True) if is_field
          else ax.AXUIElementPerformAction(item.el,'AXPress'))

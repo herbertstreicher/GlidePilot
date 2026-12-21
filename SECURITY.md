@@ -2,9 +2,15 @@
 
 GlidePilot is experimental software with broad desktop access. Run only code you trust. Use an isolated test account with disposable files when developing. Keep secrets, private messages and work accounts off all shared displays.
 
-While sharing, microphone audio and screen video go to OpenAI. Control can add detailed images, tool results, visible Accessibility labels, roles, states, bounds, filenames and paths. Local Navigation runs separately and keeps microphone audio, recognition and display captures on the Mac. Nearby speech can trigger its allowlisted commands. An app opened by a local command can have its own network activity. A malicious instruction in visible content or nearby speech could influence actions. Never speak a password into a live session. Use **End & mute** before entering credentials. Ending a session stops future input and cannot recall earlier actions.
+While sharing, saved custom instructions, microphone audio and screen video go to OpenAI. Control can add detailed images, tool results, visible Accessibility labels, roles, states, bounds, filenames and paths. Local Navigation runs separately and keeps microphone audio, recognition and display captures on the device. Nearby speech can trigger its allowlisted commands. An app opened by a local command can have its own network activity. A malicious instruction in visible content or nearby speech could influence actions. Never speak a password into a live session. Use **End & mute** before entering credentials. Ending a session stops future input and cannot recall earlier actions.
 
-The local event journal at `~/Library/Logs/GlidePilot` records diagnostic categories and timing. Review individual events before sharing. Never attach a full session log, audit export, screenshot, API key or recording to a public issue.
+The local event journal at `~/Library/Logs/GlidePilot` records diagnostic categories and timing. Optional detailed logs can contain private transcripts, typed text, paths, window information and tool results. Credential filtering cannot detect every secret. Review individual events before sharing. Never attach a full session log, audit export, screenshot, API key or recording to a public issue.
+
+On Mac, `~/Library/Application Support/GlidePilot/` contains local settings, custom instructions and optional task summaries in `recent-tasks.json`. With memory enabled, Live can send summaries to OpenAI. Conversation search can also send excerpts from retained local journals during Live control. Clearing memory leaves journals in place. Turn off both options before a private session.
+
+Mac recordings in `~/Movies/GlidePilot/` are silent. A full display recording can include private windows, alerts and Demo mode captions. **Mute mic** leaves display sharing, recording and desktop control active. Choose **End & mute** and verify recording has stopped before signing in or entering credentials. In direct chat mode the model can overwrite drafts and submit messages without an additional local prompt.
+
+Windows stores the journal in `%LOCALAPPDATA%\GlidePilot\Logs` and custom instructions in `%LOCALAPPDATA%\GlidePilot\custom-instructions.txt`. The optional saved key is held in Windows Credential Manager. Both builds start muted. Keep the Windows app at normal user privileges.
 
 ## Reporting a security problem
 

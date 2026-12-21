@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import math,re,time
 from desktop import contains,window_box
+import host
 from display_map import pointer,stable
 
 FIELDS={
@@ -9,9 +10,12 @@ FIELDS={
     'destination':{'type':'string','description':'Drop window reference, e.g. @3, Desktop or Dock. May be the source window.'},
     **{k:{'type':'integer','minimum':0,'maximum':1000} for k in ('x','y','end_x','end_y')}
 }
+GESTURES={'button':{'type':'string','enum':['left','middle','right']},
+          'modifier':{'type':'string','enum':['none','shift','ctrl','option','cmd']}}
+SCHEMA=FIELDS if host.WINDOWS else {**FIELDS,**GESTURES}
 DRAG_TOOL={'name':'mac_drag','type':'function','strict':True,
     'description':'Drag a visible item from (x,y) to (end_x,end_y) and release. Use 0–1000 coordinates across the entire image for both endpoints. Expose both targets first. Inspect the result after release.',
-    'parameters':{'type':'object','properties':FIELDS,'required':list(FIELDS),'additionalProperties':False}}
+    'parameters':{'type':'object','properties':SCHEMA,'required':list(SCHEMA),'additionalProperties':False}}
 
 @dataclass(frozen=True)
 class Point:
@@ -19,7 +23,9 @@ class Point:
     y:int
 
 def drag_args(data):
-    if not isinstance(data,dict) or set(data)!=set(FIELDS):raise ValueError
+    if not isinstance(data,dict) or set(data) not in (set(FIELDS),set(SCHEMA)):raise ValueError
+    for k,prop in GESTURES.items():
+        if k in data and data[k] not in prop['enum']:raise ValueError
     for k in ('x','y','end_x','end_y'):
         if type(data[k]) is not int or not 0<=data[k]<=1000:raise ValueError
     for k in ('source','destination'):
@@ -60,12 +66,23 @@ def trajectory(points):
         for i in range(1,steps+1):
             yield tuple(x+(y-x)*i/steps for x,y in zip(a,b))
 
-def send_drag(q,points,valid,ready,drop):
-    button=q.kCGMouseButtonLeft
+def send_drag(q,points,valid,ready,drop,button_name='left',modifier='none'):
+    if button_name=='middle':
+        button=q.kCGMouseButtonCenter
+        down,drag,up_kind=q.kCGEventOtherMouseDown,q.kCGEventOtherMouseDragged,q.kCGEventOtherMouseUp
+    elif button_name=='right':
+        button=q.kCGMouseButtonRight
+        down,drag,up_kind=q.kCGEventRightMouseDown,q.kCGEventRightMouseDragged,q.kCGEventRightMouseUp
+    else:
+        button=q.kCGMouseButtonLeft
+        down,drag,up_kind=q.kCGEventLeftMouseDown,q.kCGEventLeftMouseDragged,q.kCGEventLeftMouseUp
+    masks={'shift':q.kCGEventFlagMaskShift,'ctrl':q.kCGEventFlagMaskControl,
+           'option':q.kCGEventFlagMaskAlternate,'cmd':q.kCGEventFlagMaskCommand,'none':0}
     def event(kind,pos):
         e=q.CGEventCreateMouseEvent(None,kind,pos,button)
         if e is None:raise RuntimeError('Unable to create input event.')
         q.CGEventSetIntegerValueField(e,q.kCGMouseEventClickState,1)
+        q.CGEventSetFlags(e,masks[modifier])
         return e
     def post(e):q.CGEventPost(q.kCGHIDEventTap,e)
     if not valid():return 'Cancelled.'
@@ -78,16 +95,16 @@ def send_drag(q,points,valid,ready,drop):
         return 'Stopped. Mouse button already held.'
     escape=[q.CGEventCreateKeyboardEvent(None,53,down) for down in (True,False)]
     if None in escape:raise RuntimeError('Unable to prepare drag cancellation.')
-    release=event(q.kCGEventLeftMouseUp,points[0])
+    release=event(up_kind,points[0])
     completed=False
     if not valid():return 'Cancelled.'
-    post(event(q.kCGEventLeftMouseDown,points[0]))
+    post(event(down,points[0]))
     try:
         time.sleep(.075)
         for i,pos in enumerate(trajectory(points)):
             if not valid():return 'Cancelled.'
-            up=event(q.kCGEventLeftMouseUp,pos)
-            post(event(q.kCGEventLeftMouseDragged,pos))
+            up=event(up_kind,pos)
+            post(event(drag,pos))
             release=up
             time.sleep(.095 if i==0 else .011)
         time.sleep(.17)
@@ -178,7 +195,8 @@ def perform_drag(controls,args,cancel,deadline,patch,matches):
     if not all(patch(before[1],after,point) for point in (a,b)):
         return 'The visible drag targets changed. Observe again.'
     s.log('drag.route',kind='drag',display_id=src[0],destination_id=dst[0])
-    result=send_drag(d.q,points,valid,ready,drop)
+    result=send_drag(d.q,points,lambda:valid() and active(),ready,drop,
+                     args.get('button','left'),args.get('modifier','none'))
     s.log('drag.release',kind='drag',result='delivered' if result.startswith('Delivered') else 'cancelled')
     return result
 

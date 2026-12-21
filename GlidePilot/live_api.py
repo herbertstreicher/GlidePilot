@@ -1,7 +1,8 @@
 """One full-duplex WebRTC call. The API key is only used for the SDP exchange."""
-import asyncio, json, time, urllib.request, urllib.error, re
-from diagnostics import recorder
+import asyncio, json, math, time, urllib.request, urllib.error, re
+from diagnostics import Journal, recorder
 from intent import boundary
+from goal_context import cue
 from fractions import Fraction
 from aiortc import (RTCPeerConnection, RTCConfiguration, RTCSessionDescription,
                     MediaStreamTrack, RTCRtpSender)
@@ -12,6 +13,9 @@ from providers import NoRedirect
 URL='https://api.openai.com/v1/live/sessions'
 
 class LiveError(Exception):
+    pass
+
+class TriggerRejected(LiveError):
     pass
 
 def exchange(key, session, sdp):
@@ -33,6 +37,11 @@ def exchange(key, session, sdp):
         if not isinstance(error,dict): error={}
         code=error.get('code')
         param=error.get('param')
+        if ('triggers' in session and exc.code in (400,403,422) and (
+                str(param).startswith(('session.triggers','triggers')) or
+                'api.decisions.write' in str(error.get('message')) or
+                'session.triggers' in str(error.get('message')))):
+            raise TriggerRejected('Live rejected the Decisions trigger.') from None
         known={'session','session.model','session.delegation','session.delegation.responses',
                'session.delegation.responses.model','session.delegation.responses.include_input_audio',
                'session.delegation.responses.tools','transport.sdp','session.instructions'}
@@ -80,6 +89,15 @@ class Track(MediaStreamTrack):
             raise MediaStreamError from None
 
 DEFAULT_LIMIT = 5 * 60
+# https://developers.openai.com/api/docs/pricing#live-session-duration
+# GPT-Live-1.2 video includes audio. Neither model tokens nor tool fees are included.
+VIDEO_CENTS_PER_MINUTE = 7
+
+
+def video_cost(seconds):
+    """Whole active seconds, rounded half up to cents only for display."""
+    cents = (max(0, int(seconds)) * VIDEO_CENTS_PER_MINUTE + 30) // 60
+    return f"${cents // 100}.{cents % 100:02d}"
 
 
 def clock_text(seconds, unlimited):
@@ -107,6 +125,7 @@ class Call:
         self.work=set()
         self.channel=None
         self.deadline=0
+        self.active_since=None
 
     def start_timer(self, now):
         # The same deadline protects input, file waits and the transport.
@@ -116,7 +135,12 @@ class Call:
     def clock_seconds(self, now):
         if self.limit is None:
             return max(0, int(now - self.started_at))
-        return max(0, int(self.deadline - now))
+        return max(0, math.ceil(self.deadline - now))
+
+    def report_clock(self, now):
+        seconds = 0 if self.active_since is None else max(0, int(now-self.active_since))
+        if isinstance(self.log,Journal):self.log.flush_words(idle=True)
+        self.report('stats',(dict(self.count,video_seconds=seconds),self.clock_seconds(now)))
 
     def fail(self,message):
         if not self.stop.is_set(): self.error=message
@@ -142,16 +166,24 @@ class Call:
             if self.stop.is_set(): return
             if kind=='error' or kind=='session.error':
                 code=(e.get('error') or {}).get('code','')
-                self.log('api.error',code=code)
+                detail={}
+                if isinstance(self.log,Journal) and self.log.detailed:
+                    detail['message']=(e.get('error') or {}).get('message')
+                self.log('api.error',code=code,**detail)
                 self.fail('Live API error '+(code if re.fullmatch('[a-z_]{2,64}',str(code)) else ''))
             elif kind=='session.started' and not self.ready:
                 self.log('session.ready')
+                if getattr(self.source,'quick',None) is not None:self.log('decisions.enabled',enabled=True)
+                self.active_since=time.monotonic()
+                if self.limit is None or self.limit >= DEFAULT_LIMIT:
+                    self.start_timer(self.active_since)
                 self.ready=True
                 self.source.connected()
                 self.report('status','Streaming')
             elif self.ready and kind in ('session.input_transcript.delta','session.output_transcript.delta'):
                 who=kind.split('.')[1].split('_')[0]
-                if self.last_who!=who:
+                speaker_changed=self.last_who!=who
+                if speaker_changed:
                     self.log('transcript.start',kind=who,generation=getattr(self.source,'generation',0))
                     self.caption=''
                     if who=='input':self.report('output','')
@@ -159,7 +191,8 @@ class Call:
                 if who=='input' and e['delta'] and hasattr(self.source,'input_activity'):
                     now=time.monotonic()
                     last=getattr(self.source,'last_input',None)
-                    if last is None or now-last>=1.25:
+                    goal=getattr(self.source,'goal',None)
+                    if last is None or now-last>=1.25 or (goal and speaker_changed):
                         self.input_tail=''
                     delta=e['delta']
                     self.input_tail=(self.input_tail+delta)[-120:]
@@ -167,20 +200,54 @@ class Call:
                     # input, never issue a command, resume, or end a session.
                     halt=(any(boundary(t) in ('stop','mute') for t in (delta,self.input_tail))
                           or bool(re.search(r'\b(?:stop|cancel|pause|mute)\s*[.!]?$',self.input_tail,re.I)))
+                    if goal:
+                        signal=cue(self.input_tail)
+                        goal.heard(signal)
+                        # Keep the words on both sides of a delegation boundary together.
+                        # A trailing "stop" alone can be part of "don't stop".
+                        halt=signal in ('stop','mute','clip_end') or (halt and signal!='reaffirm')
                     continuation=bool(re.match(r'^\s*(and|then|also|with|into|to)\b',delta,re.I))
-                    self.source.input_activity(now,halt=halt,continuation=continuation)
+                    # A quick reply can arrive within the normal fragment window.
+                    # Preserve the existing handling of a clause joined by "and".
+                    if goal and speaker_changed and not continuation:
+                        self.source.input_activity(now,halt=halt,new_turn=True)
+                    else:
+                        self.source.input_activity(now,halt=halt,continuation=continuation)
+                    route=getattr(self.source,'quick',None)
+                    if route is not None:route.heard(e.get('event_id'),self.source.input_turn,halt)
+                if isinstance(self.log,Journal):self.log.transcript(who,e['delta'])
                 self.chars[who]+=len(e['delta'])
                 self.transcripts[who]=(self.transcripts[who]+e['delta'])[-1800:]
                 self.caption=(self.caption+e['delta'])[-1800:]
                 self.report(who,self.caption)
+            elif self.ready and kind=='decision.event':
+                route=getattr(self.source,'quick',None)
+                if route is not None:
+                    pick=route.receive(e,self.source.input_turn)
+                    if isinstance(pick,str):
+                        self.log('decisions.received',kind=pick,duration_ms=int((time.monotonic()-route.choice_at)*1000))
+                    elif route.rejected:
+                        self.log('decisions.ignored',reason=route.rejected)
             elif self.ready and kind=='session.delegation.created':
-                delegation=(e.get('delegation') or {}).get('id')
+                meta=e.get('delegation') or {}
+                # Decision events are advisory. They do not replace the active
+                # Responses worker or invalidate its pending tool calls.
+                if meta.get('target','responses')!='responses':
+                    self.log('delegation.ignored')
+                    return
+                delegation=meta.get('id')
                 if delegation:
                     if delegation in self.seen_delegations:return
                     self.seen_delegations.add(delegation)
+                if (hasattr(self.source,'redundant_recovery') and
+                        self.source.redundant_recovery() is True):
+                    self.log('delegation.stale',generation=self.source.generation)
+                    return
                 self.delegation_id=delegation
-                self.input_tail=''
+                if not getattr(self.source,'goal',None):self.input_tail=''
                 if hasattr(self.source,'delegated'):self.source.delegated()
+                if isinstance(meta.get('response_id'),str) and hasattr(self.source,'bind_response'):
+                    self.source.bind_response(meta['response_id'])
                 last=getattr(self.source,'last_input',None)
                 self.log('delegation.created',generation=getattr(self.source,'generation',0),
                          last_input_ms=int((time.monotonic()-last)*1000) if last is not None else None)
@@ -211,20 +278,35 @@ class Call:
             self.fail('Audio output failed.')
 
     async def negotiate(self,offer,key,sdp):
+        import action_models
         session=self.source.session()
+        options=session.get('delegation',{}).get('responses',{})
+        if options:
+            self.log('model.selected',target=action_models.short_name(options.get('model')).lower())
         try:
             return await asyncio.to_thread(offer,key,session,sdp)
+        except TriggerRejected:
+            # Retry only an explicit pre-session rejection of the optional trigger.
+            if self.stop.is_set() or not session.get('triggers'):raise
+            self.source.quick=None
+            self.log('decisions.fallback',reason='session_rejected')
+            self.report('status','Quick decisions unavailable · Connecting with action model')
+            plain={k:v for k,v in session.items() if k!='triggers'}
+            return await asyncio.to_thread(offer,key,plain,sdp)
         except LiveError as exc:
-            from live_desktop import DEFAULT_ACTION_MODEL
-            options=session.get('delegation',{}).get('responses',{})
             # Only retry a rejected model, never an ambiguous timeout or a
             # live session that might already have started or delivered input.
-            if (self.stop.is_set() or not options or options['model']==DEFAULT_ACTION_MODEL or
+            if (self.stop.is_set() or not options or
                     not re.match(r'^OpenAI HTTP (?:400|404) model_not_found\b',str(exc))):
                 raise
-            self.log('model.fallback')
-            self.report('status','Using the default action model')
-            options['model']=DEFAULT_ACTION_MODEL
+            model=options['model']
+            if not action_models.host.WINDOWS and model in action_models.INTELLIGENCE:
+                raise LiveError(f'{action_models.LABELS[model]} unavailable. Check project access or choose another intelligence model.') from exc
+            if model in (action_models.ASTRA,action_models.LUNA):raise
+            self.log('model.fallback',target='luna')
+            self.report('status','Using GPT-6 Luna for this session')
+            self.report('model_fallback',action_models.LUNA)
+            options['model']=action_models.LUNA
             return await asyncio.to_thread(offer,key,session,sdp)
 
     async def run(self,key,offer=exchange):
@@ -278,13 +360,14 @@ class Call:
                     self.log('media.stats',**self.count,input_chars=self.chars['input'],output_chars=self.chars['output'],ready=self.ready)
                 if now-last>=1:
                     last=now
-                    self.report('stats',(dict(self.count),self.clock_seconds(now)))
+                    self.report_clock(now)
                 await self.source.tick(self)
                 await asyncio.sleep(.04)
         finally:
             self.stop.set()
+            if self.active_since is not None: self.report_clock(time.monotonic())
             tasks=list(self.work)
-            self.log('session.ending',pending=len(tasks),input_chars=self.chars['input'],output_chars=self.chars['output'],**self.count)
+            self.log('session.ending',pending=len(tasks),pending_tools=len(getattr(self.source,'pending',{})),input_chars=self.chars['input'],output_chars=self.chars['output'],**self.count)
             for task in tasks: task.cancel()
             if tasks: await asyncio.gather(*tasks,return_exceptions=True)
             try:

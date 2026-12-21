@@ -147,10 +147,12 @@ class Bridge(unittest.IsolatedAsyncioTestCase):
     async def test_only_structured_fields(self):
         self.assertEqual(list(inspect.signature(Controls.run).parameters),['self','args','cancel','deadline'])
         self.assertFalse(hasattr(self.s,'transcript'))
-        tool,drag,files=config(True)['delegation']['responses']['tools']
+        tool,drag,files,keyboard=config(True)['delegation']['responses']['tools']
+        self.assertEqual(keyboard['name'],'mac_keyboard')
         self.assertEqual(drag['name'],'mac_drag')
         self.assertEqual(files['name'],'mac_files')
-        self.assertEqual(set(tool['parameters']['properties']),{'kind','app','text','x','y','delta'})
+        self.assertEqual(tool['parameters']['required'],['actions'])
+        self.assertEqual(set(tool['parameters']['properties']['actions']['items']['properties']),{'kind','app','text','x','y','delta'})
         self.assertEqual(config(False)['delegation'],{'type':'client'})
     async def test_expiry(self):
         self.c.deadline=0

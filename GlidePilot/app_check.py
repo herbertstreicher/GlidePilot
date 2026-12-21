@@ -309,3 +309,93 @@ def test(d, name, folder, log, span,session=None):
         log('Sent Quartz '+expected)
         for _ in range(5):
             tick()
+
+
+def request_permission(kind):
+    """Offer exactly one native macOS prompt. Never capture or start a session."""
+    from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
+    from Foundation import NSRunLoop, NSDate
+    import time
+    application=NSApplication.sharedApplication()
+    application.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
+    application.activateIgnoringOtherApps_(True)
+    if kind=='microphone':
+        from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
+        if AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)!=0:return
+        done=threading.Event()
+        AVCaptureDevice.requestAccessForMediaType_completionHandler_(AVMediaTypeAudio,lambda allowed:done.set())
+        ready=done.is_set
+    elif kind=='screen':
+        import Quartz
+        if Quartz.CGPreflightScreenCaptureAccess():return
+        Quartz.CGRequestScreenCaptureAccess()
+        ready=Quartz.CGPreflightScreenCaptureAccess
+    elif kind=='control':
+        desktop=MacDesktop()
+        if desktop.input_allowed(prompt=True):return
+        ready=desktop.input_allowed
+    else:
+        raise ValueError('Unknown permission')
+    end=time.monotonic()+90
+    while time.monotonic()<end and not ready():
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.2))
+
+
+def entry_indicator():
+    """A visible, non-key window for ScreenCaptureKit to exclude, like panel_check."""
+    import AppKit as A
+    f=A.NSScreen.screens()[0].visibleFrame()
+    window=A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        A.NSMakeRect(f.origin.x+48,f.origin.y+100,270,36),
+        A.NSWindowStyleMaskTitled,A.NSBackingStoreBuffered,False)
+    window.setTitle_('GlidePilot · Local input check')
+    window.orderFrontRegardless()
+    tick()
+    return window
+
+
+def check_entry(bundle,x,y):
+    """Offline preflight at window-relative 0..1000 coordinates. No event leaves the process."""
+    import time
+    from display_map import DesktopMap
+    from live_desktop import DesktopSource
+    from visual_loop import snapshot
+    path=Path(tempfile.mkdtemp(prefix='gp-apps-'))/'results.txt'
+    source=indicator=None
+    try:
+        d=MacDesktop()
+        # Keep real event creation, geometry, capture and permission checks.
+        quartz=d.q
+        class DryRun:
+            count=0
+            def CGEventPost(self,tap,event):
+                self.count+=1
+            def __getattr__(self,key):
+                return getattr(quartz,key)
+        d.q=DryRun()
+        require(all(d.permissions()),'Permission missing')
+        pid=d.foreground()[0]
+        app=d.running.runningApplicationWithProcessIdentifier_(pid)
+        if not app or app.bundleIdentifier()!=bundle:
+            path.write_text('Requested app is not frontmost.')
+            return
+        scope=DesktopMap(d.displays())
+        source=DesktopSource(d,scope,None,True,lambda *args:None,threading.Event())
+        indicator=entry_indicator()
+        source.prepare_desktop()
+        source.view=snapshot(source,dict(kind='observe'),source.generation)
+        owner,(window,(l,t,w,h))=source.view.keyboard
+        require(pid==owner and window and all(0<=int(n)<=1000 for n in (x,y)),'Invalid target')
+        u,v,_,_=scope.normalized((l+w*int(x)/1000,t+h*int(y)/1000,0,0))
+        args=dict(kind='visual_type',app='Screen',x=u,y=v,delta=0,text='cube')
+        result=source.controls.run(args,source.cancel,time.monotonic()+5)
+        count=d.q.count
+        status='Passed' if result.startswith('Delivered') and count==8 else 'Blocked: '+result
+        path.write_text(f'Visual input preflight. {status}. {count} simulated events. No keys posted.')
+    except Exception as exc:
+        from live_api import LiveError
+        reason=str(exc) if isinstance(exc,LiveError) else type(exc).__name__
+        path.write_text('Preflight stopped. '+reason)
+    finally:
+        if indicator is not None:indicator.orderOut_(None)
+        if source:source.close()

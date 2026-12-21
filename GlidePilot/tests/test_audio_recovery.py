@@ -43,6 +43,44 @@ class Recovery(unittest.TestCase):
         self.assertTrue(self.mic.level>.4)
         self.assertEqual(self.report.diagnostic.call_args_list[0].kwargs['audio_code'],-9985)
 
+    def test_mute_flushes_whole_and_partial_packets_across_reconnect(self):
+        mic=self.mic
+        self.assertFalse(mic.muted)
+        mic.open()
+        old=self.backend.InputStream.call_args.kwargs['callback']
+        old(np.full((480,1),.5),480,None,False)
+        self.assertEqual((len(mic.frames),mic.tail.size),(1,160))
+        mic.set_muted(True)
+        old(np.ones((480,1)),480,None,False)
+        self.assertEqual((len(mic.frames),mic.tail.size,mic.level),(0,0,0))
+        self.assertEqual(mic.read(),bytes(1920))
+        self.assertEqual(mic.underflows,0)
+        mic.close()
+        mic.open()
+        new=self.backend.InputStream.call_args.kwargs['callback']
+        new(np.ones((320,1)),320,None,False)
+        self.assertTrue(mic.muted)
+        self.assertFalse(mic.frames)
+        mic.set_muted(False)
+        old(np.ones((320,1)),320,None,False)
+        new(np.ones((320,1)),320,None,False)  # crosses the unmute boundary
+        self.assertFalse(mic.frames)
+        new(np.full((320,1),-.5),320,None,False)
+        self.assertTrue((np.frombuffer(mic.read(),dtype='<i2')<0).all())
+        self.assertFalse(self.stop.is_set())
+
+    def test_rapid_toggle_drops_straddling_bluetooth_buffer(self):
+        self.mic.open()
+        callback=self.backend.InputStream.call_args.kwargs['callback']
+        for _ in range(25):
+            callback(np.ones((200,1)),200,None,False)
+            self.mic.set_muted(True)
+            self.mic.set_muted(False)
+            callback(np.ones((200,1)),200,None,False)
+            self.assertFalse(self.mic.frames)
+            self.assertEqual(self.mic.tail.size,0)
+        self.assertEqual(self.backend.InputStream.call_count,1)
+
     def test_never_substitute_another_microphone(self):
         for devices in ([device('Laptop')],[device('Headset')]*2):
             self.backend.query_devices.return_value=devices

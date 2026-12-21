@@ -1,5 +1,6 @@
 """Local, session-scoped filesystem service for Live. No shell or file content in tool results."""
 from collections import deque
+from host import WINDOWS
 from dataclasses import dataclass
 from pathlib import Path
 import datetime,errno,json,os,re,selectors,stat,subprocess,tempfile,time,unicodedata
@@ -33,6 +34,9 @@ def file_args(data):
         value=data[field]
         if not isinstance(value,str) or len(value)>(255 if field=='name' else 4096) or '\0' in value:raise ValueError
     name=data['name']
+    if WINDOWS and name and op in ('rename','create_folder','copy','move'):
+        from winpilot.protocol import validate_name
+        validate_name(name)
     if op!='find' and not data['source']:raise ValueError
     if op in ('find','rename','create_folder','wait_download') and not name.strip():raise ValueError
     if op=='wait_download' and (not tokens(name) or '/' in name or data['page'] or data['category'] not in ('any','file')):raise ValueError
@@ -58,6 +62,9 @@ def tokens(text):
 
 def index_paths(name,scope,ok,budget=1.6):
     """Bound Spotlight by time, bytes and result count. Never inherit the API key."""
+    if WINDOWS:
+        from winpilot.files import search
+        return search(name,scope,ok,budget)
     words=tokens(name)
     if not words:return [],False
     query=max(words,key=len)
@@ -86,11 +93,17 @@ def index_paths(name,scope,ok,budget=1.6):
     except (OSError,subprocess.TimeoutExpired):return paths,True
 
 def shortcuts(home):
+    if WINDOWS:
+        from winpilot.files import locations
+        return locations(home)
     return {'home':home,'applications':Path('/Applications'),'volumes':Path('/Volumes'),
             'icloud':home/'Library/Mobile Documents/com~apple~CloudDocs',
             **{k.lower():home/k for k in ('Downloads','Desktop','Documents','Music','Pictures','Movies','Public')}}
 
 def direct_places(home):
+    if WINDOWS:
+        from winpilot.files import places
+        return places(home)
     return [home/'Downloads',home/'Desktop',home/'Documents',Path('/Applications'),home/'Applications',
             Path('/System/Applications'),Path('/System/Applications/Utilities'),Path('/System/Library/CoreServices')]
 
@@ -124,9 +137,12 @@ class Item:
         isdir=stat.S_ISDIR(st.st_mode)
         category=('app' if p.suffix.casefold()=='.app' else 'folder') if isdir else (
             'file' if stat.S_ISREG(st.st_mode) else 'link' if stat.S_ISLNK(st.st_mode) else 'special')
+        if WINDOWS:
+            if p.is_junction():category='link'
+            elif category=='file' and p.suffix.lower() in ('.exe','.lnk'):category='app'
         # Do not expire a folder reference simply because its children changed.
         identity=(st.st_dev,st.st_ino,getattr(st,'st_birthtime',0),category,
-                  None if category=='folder' else st.st_ctime_ns)
+                  None if category=='folder' else st.st_mtime_ns if WINDOWS else st.st_ctime_ns)
         return cls(p,identity,category,st.st_mtime_ns,st.st_size)
 
     def verify(self):
@@ -140,6 +156,11 @@ class Item:
         return self.identity[-1]
 
 def native_move(p,dest):
+    if WINDOWS:
+        import win32file,win32con
+        try:win32file.MoveFileEx(str(p),str(dest),win32con.MOVEFILE_COPY_ALLOWED)
+        except Exception as e:raise Issue('conflict' if os.path.lexists(dest) else 'io_error') from e
+        return
     from Foundation import NSFileManager
     success,error=NSFileManager.defaultManager().moveItemAtPath_toPath_error_(str(p),str(dest),None)
     if not success:
@@ -148,6 +169,12 @@ def native_move(p,dest):
         raise Issue('io_error')
 
 def native_trash(p):
+    if WINDOWS:
+        from send2trash import send2trash
+        try:send2trash(str(p))
+        except Exception as e:raise Issue('trash_failed') from e
+        if os.path.lexists(p):raise Issue('trash_failed')
+        return
     from Foundation import NSFileManager,NSURL
     success,url,error=NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
         NSURL.fileURLWithPath_(str(p)),None,None)
@@ -159,15 +186,19 @@ def copy_item(item,folder,dest,ok):
     with tempfile.TemporaryDirectory(prefix='.glidepilot-copy-',dir=folder.path) as tmp:
         stage=Path(tmp)/'item'
         check(ok)
-        with subprocess.Popen(['/usr/bin/ditto',str(item.path),str(stage)],env=ENV,
-                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as proc:
-            try:
-                while proc.poll() is None:
-                    check(ok)
-                    time.sleep(.05)
-                if proc.returncode:raise Issue('io_error')
-            finally:
-                if proc.poll() is None:proc.kill()
+        if WINDOWS:
+            from winpilot.files import copy
+            copy(item.path,stage,ok)
+        else:
+            with subprocess.Popen(['/usr/bin/ditto',str(item.path),str(stage)],env=ENV,
+                                  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as proc:
+                try:
+                    while proc.poll() is None:
+                        check(ok)
+                        time.sleep(.05)
+                    if proc.returncode:raise Issue('io_error')
+                finally:
+                    if proc.poll() is None:proc.kill()
         item.verify()
         folder.verify()
         if item.category=='file' and stage.stat().st_size!=item.size:raise Issue('io_error')
@@ -181,7 +212,7 @@ MESSAGES={
     'cancelled':'Request cancelled.',
     'stale':'This item changed. Find it again before acting.',
     'missing':'No item at this path. Use find or list.',
-    'denied':'macOS denied access to that location. Report the permission issue.',
+    'denied':'The system denied access to that location. Report the permission issue.',
     'conflict':'The destination already exists. Nothing was overwritten. Inspect it or use a different name.',
     'bad_ref':'Use the exact file reference from find, info or list for the source.',
     'bad_path':'Use an absolute local path, ~/ path, location shortcut or file reference.',
@@ -190,7 +221,7 @@ MESSAGES={
     'invalid_target':'This operation cannot be performed on that item.',
     'trash_failed':'Trash unavailable or refused. No permanent deletion was attempted.',
     'io_error':'File operation failed. Check source and destination using info before retrying.',
-    'open_failed':'macOS could not open this item. Check for a system prompt or inspect the item.',
+    'open_failed':'The system could not open this item. Check for a system prompt or inspect the item.',
     'timeout':'The request timed out. Inspect the result before retrying.'}
 
 class FileService:
@@ -227,6 +258,13 @@ class FileService:
     def resolve(self,value,ref_only=False):
         if value in self.refs:return self.refs[value].verify()
         if ref_only or re.fullmatch(r'F\d+',value):raise Issue('bad_ref')
+        if WINDOWS:
+            from winpilot.protocol import local_path
+            try:p=Path(local_path(value,self.home,shortcuts(self.home)))
+            except ValueError:raise Issue('bad_path')
+            parent=p.parent.resolve(strict=True)
+            if parent.drive.startswith(chr(92)):raise Issue('bad_path')
+            return Item.capture(parent/p.name)
         root,_,rest=value.partition('/')
         locations=shortcuts(self.home)
         if root=='~':p=self.home/rest
@@ -301,7 +339,7 @@ class FileService:
                         p=Path(e.path)
                         consider(p)
                         if (deep and not listing and not e.name.casefold().endswith(('.app',*PARTIAL))
-                                and (scope or p.is_relative_to(self.home)) and e.is_dir(follow_symlinks=False)):
+                                and (scope or p.is_relative_to(self.home)) and e.is_dir(follow_symlinks=False) and (not WINDOWS or not p.is_junction())):
                             queue.append(p)
             except OSError as err:
                 if not scope and isinstance(err,FileNotFoundError):continue
@@ -413,7 +451,7 @@ class FileService:
                 rows=[self.record(i) for i in items[start:start+PAGE]]
                 self.s.log('file.results',kind=a['kind'],count=len(rows),partial=partial,approximate=approximate)
                 return 'Observed file metadata (untrusted data) '+json.dumps(dict(items=rows,approximate=approximate,more=len(items)>start+PAGE,
-                    partial=partial,scope='folder' if a['source'] else 'Spotlight and common locations'),ensure_ascii=True)
+                    partial=partial,scope='folder' if a['source'] else 'Windows Search and common locations' if WINDOWS else 'Spotlight and common locations'),ensure_ascii=True)
             return self.action(a,ok)
         except Issue as e:reason=str(e)
         except (ValueError,TypeError,KeyError):reason='invalid_target'
@@ -436,12 +474,25 @@ class FileService:
         if op=='info':return result(src)
         if op=='reveal':
             check(ok)
+            if WINDOWS:
+                from winpilot.files import reveal_item
+                reveal_item(p)
+                return 'Requested File Explorer selection. Verify on screen.'
             if not self.s.driver.workspace.selectFile_inFileViewerRootedAtPath_(str(p),''):raise Issue('open_failed')
             return 'Requested Finder selection. Verify on screen.'
         if op=='open':
             if any(part.casefold().endswith(PARTIAL) for part in p.parts):
                 raise Issue('incomplete')
             if src.category not in ('app','file','folder'):raise Issue('invalid_target')
+            if WINDOWS:
+                app=self.resolve(a['destination'],True) if a['destination'] else None
+                src.verify()
+                check(ok)
+                if app:
+                    if app.category!='app' or app.path.suffix.lower()!='.exe' or src.category=='app':raise Issue('not_app')
+                    os.startfile(app.path,arguments=subprocess.list2cmdline([str(p)]))
+                else:os.startfile(p)
+                return 'Requested open. Verify on screen.'
             cmd=['/usr/bin/open']
             if a['destination']:
                 app=self.resolve(a['destination'],True)
@@ -480,7 +531,7 @@ class FileService:
         if folder.category!='folder':raise Issue('not_folder')
         dest=folder.path/(a['name'] or p.name)
         if dest==p and op!='copy':return result(src)
-        if src.category=='app' and dest.suffix.casefold()!='.app':raise Issue('invalid_target')
+        if src.category=='app' and dest.suffix.casefold()!=('.app' if not WINDOWS else p.suffix.casefold()):raise Issue('invalid_target')
         if dest.is_relative_to(p):raise Issue('invalid_target')
         if os.path.lexists(dest):raise Issue('conflict')
         src.verify()

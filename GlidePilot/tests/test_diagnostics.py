@@ -21,6 +21,38 @@ class Diagnostics(unittest.TestCase):
         self.c=Mock(work=set(),deadline=time.monotonic()+60)
     def events(self,name):
         return [row for row in map(json.loads,self.log.path.read_text().splitlines()) if row['event']==name]
+    def test_current_build_and_editor_metadata(self):
+        import app_version
+        self.log('chat.editor',state='placeholder',message='private suggestion')
+        row=self.events('chat.editor')[0]
+        self.assertEqual(row['build'],app_version.WINDOWS_BUILD if diag.WINDOWS else app_version.MAC_BUILD)
+        self.assertEqual(row['state'],'placeholder')
+        self.assertNotIn('private suggestion',str(row))
+
+    def test_intelligence_names(self):
+        for target in ('terra','sol','astra'):
+            self.log('model.selected',target=target)
+            self.assertEqual(self.events('model.selected')[-1]['target'],target)
+
+    def test_review_and_new_draft_metadata(self):
+        import window_recording as rec
+        self.s.report=lambda event,review:review.answer(False) if event=='local_review' else None
+        self.assertFalse(rec.request(self.s,'draft',Mock(display=(3,False,())),lambda:True))
+        self.assertEqual(self.events('review.request')[0]['kind'],'draft')
+        self.assertEqual(self.events('review.result')[0]['state'],'declined')
+        self.assertEqual(self.log.counts['reviews'],1)
+        self.log('chat.draft',state='distinct',message='private draft')
+        self.assertEqual(self.events('chat.draft')[0]['state'],'distinct')
+        self.assertNotIn('private draft',self.log.path.read_text())
+
+    def test_recovery_and_review_events(self):
+        self.log('panel.restore',reason='clip_end',display_id=3,ready=True)
+        self.log('review.result',kind='draft',state='interrupted')
+        self.log('chat.editor',state='content',caret_start=True,insert_only=True,hint_match=False,known_count=False)
+        self.assertTrue(self.events('panel.restore')[0]['ready'])
+        self.assertEqual(self.events('review.result')[0]['state'],'interrupted')
+        self.assertTrue(self.events('chat.editor')[0]['insert_only'])
+
     def test_private_and_restricted(self):
         secret='sk-private_test'
         self.log('session.error',exc=LiveError('OpenAI HTTP 401 invalid_api_key '+secret),

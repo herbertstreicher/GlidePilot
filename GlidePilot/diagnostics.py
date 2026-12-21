@@ -1,9 +1,14 @@
-"""Local event journal. Only fixed labels, counters and code locations, never payloads."""
+"""Local event journal. Fixed metadata by default, opt-in text for interactive sessions."""
 import datetime, json, os, re, secrets, stat, sys, threading, time
 from pathlib import Path
+import log_details
 
-VERSION='0.11.3'
-DIRECTORY=Path.home()/'Library'/'Logs'/'GlidePilot'
+from app_version import VERSION, MAC_BUILD, WINDOWS_BUILD
+from host import WINDOWS, LOGS as DIRECTORY
+
+def owned(st):
+    return not (getattr(st,'st_file_attributes',0) & 0x400) if WINDOWS else st.st_uid==os.getuid()
+
 LIMIT=2*1024*1024
 KEEP=40
 SOURCES={'visual_loop','file_service','drag_control','accessible_controls','display_capture','display_map','window_index','workspace_control','calculator_math','direct_actions','calculator_input','app','diagnostics','desktop','voice_ui','live_api','live_desktop','live_probe',
@@ -49,11 +54,53 @@ source_ready matched listening'''.split())
 COUNTERS.update({'detail','size_bytes'})
 TAGS.update({'visual','magnify','task_blocked','stop_task','file_wait_download','download_pending','download_missing'})
 COUNTERS.add('audio_code')
-SOURCES.update({'navigation','local_navigation'})
-TAGS.update({'local','navigate','scroll_run'})
+EVENTS.update({'model.selected','speaker.error','speaker.open','speaker.closed','speaker.setting','log.detail'})
+EVENTS.update(log_details.FIELDS)
+COUNTERS.update({'detailed','enabled','first_ms'})
+TAGS.update({'progress','result','speaker_error','status','assistant','error'})
+SOURCES.update({'reply_audio','visual_entry','mac_keys'})
+TAGS.update({'middle_click','visual_type'})
+TAGS.update({'astra','terra','sol','luna','custom'})
+SOURCES.update({'keyboard_sequence','navigation','local_navigation'})
+EVENTS.update({'keyboard.sequence','sequence.step','initial.view','controls.enable'})
+SOURCES.update({'action_sequence','chat_route'})
+TAGS.update({'chat_prepare','chat_check','chat_draft','chat_send','session_log','retry_limit','chat','delivery_unknown'})
+TAGS.add('sequence')
+EVENTS.update({'decisions.received','decisions.route','decisions.fallback','decisions.enabled'})
+TAGS.update({'fields','buttons','refresh','local_logs','latest_reply','plan'})
+SOURCES.update({'quick_decisions','chat_editor'})
+from chat_editor import REASONS as EDITOR_REASONS
+TAGS.update(EDITOR_REASONS)
+EVENTS.update({'chat.editor','recording.state','decisions.ignored'})
+TAGS.update({'placeholder','empty','content','unknown_value','record_window','stop_recording','recording_status',
+             'recording','saved','discarded','starting','denied','expired','stale','low_confidence','invalid_event','superseded'})
+SOURCES.update({'window_recording','panel_recovery','codex_test'})
+EVENTS.update({'chat.field','chat.refocus','chat.test'})
+TAGS.update({'AXTextField','AXTextArea','AXGroup','AXWebArea','AXUnknown','AXLayoutArea','codex_test'})
+COUNTERS.update({'named','pointed','clicked','lower','sized'})
+EVENTS.update({'panel.restore','review.result'})
+TAGS.update({'clip_end','dock','menu','review','interrupted','accepted','declined','draft','record'})
+COUNTERS.update({'ready','caret_start','hint_match','insert_only','known_count'})
+EVENTS.update({'chat.guard','visual.limit','decisions.wait','access.check'})
+TAGS.update({'window_list','composer','wait_change','permissions','target_access','system_access','self_target'})
+TAGS.update({'native_editor','pid_editor','codex_keys'})
+EVENTS.update({'chat.readback','chat.draft','chat.mode','chat.direct','chat.submit','chat.rebind'})
+TAGS.update({'send_button','return_key','existing_echo','no_button','model_edit'})
+COUNTERS.update({'unique_button','existing_echo'})
+TAGS.update({'distinct','reverified','record_display'})
+COUNTERS.update({'unchanged','prefix_seen','caret_end','range_match'})
+TAGS.update({'mac_keyboard','keyboard','local','navigate','scroll_run'})
 EVENTS.update({'navigation.first_input','navigation.first_tool','navigation.gap','navigation.end',
                'audio.quiet','model.fallback','visual.reused'})
 EVENTS.update({'mic.open_failed','visual.change','download.wait','download.ready'})
+EVENTS.update({'goal.context','goal.conflict','mic.muted'})
+SOURCES.add('goal_context')
+EVENTS.update({'history.search','delegation.ignored','delegation.nudge','delegation.timeout',
+               'delegation.resumed','delegation.progress','goal.saved'})
+COUNTERS.update({'pending_tools','shortened','saved'})
+SOURCES.update({'conversation_recall','demo_panel'})
+EVENTS.update({'demo.enabled','demo.restored','demo.error'})
+TAGS.update({'recall_history','goal_check','reaffirm','followup','clarify','continuity'})
 ERRORS={
     'Another window covers the click. Bring the target to the front.':'covered',
     'Permission to control this app is missing.':'permission_denied',
@@ -84,9 +131,17 @@ def classify(exc):
     return dict(reason=ERRORS.get(message,'clipped' if type(exc).__name__=='ClippedWindow' else 'unknown'))
 
 class Journal:
-    def __init__(self,mode,directory=None,**fields):
+    def __init__(self,mode,directory=None,*,detailed=False,secret="",**fields):
         self.folder=Path(directory or DIRECTORY)
-        self.lock=threading.Lock()
+        self.lock=threading.RLock()
+        self.local=mode=='local'
+        self.interactive=mode in ('stream','local')
+        self.detailed=self.interactive and detailed is True
+        self.secret=secret
+        self.words=[]
+        self.role=None
+        self.last_delta=0
+        self.has_details=self.detailed
         self.started=time.monotonic()
         self.id=secrets.token_hex(6)
         self.path=self.folder/(time.strftime('gp-%Y%m%d-%H%M%S-')+self.id+'.jsonl')
@@ -95,28 +150,81 @@ class Journal:
         try:
             self.folder.mkdir(parents=True,exist_ok=True,mode=0o700)
             st=self.folder.lstat()
-            if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid(): raise PermissionError
-            self.folder.chmod(0o700)
+            if not stat.S_ISDIR(st.st_mode) or not owned(st): raise PermissionError
+            if not WINDOWS: self.folder.chmod(0o700)
             paths=[]
             for p in self.folder.glob('gp-*.jsonl'):
                 if not re.fullmatch(r'gp-\d{8}-\d{6}-[a-f0-9]{12}\.jsonl',p.name): continue
                 try:
                     info=p.lstat()
-                    if stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid(): paths.append((info.st_mtime,p))
+                    if stat.S_ISREG(info.st_mode) and owned(info): paths.append((info.st_mtime,p))
                 except OSError: pass
             for i,(mtime,p) in enumerate(sorted(paths,reverse=True)):
                 if i>=KEEP-1 or mtime<time.time()-7*86400: p.unlink(missing_ok=True)
-            os.close(os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600))
+            os.close(os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|getattr(os,'O_NOFOLLOW',0),0o600))
         except OSError: self.failed=True
-        self('log.start',mode=mode,**fields)
+        self('log.start',mode=mode,detailed=self.detailed,**fields)
+
+    def summary(self):
+        # The file is changing throughout the session. Read fixed counters under
+        # the same lock as the writer. Never reopen, copy or upload the JSONL.
+        with self.lock:
+            if self.failed:return 'Stopped. Local journal is unavailable.'
+            return ('Observed current GlidePilot local session log '+str(self.path)+
+                    '. Local operation counts only. Delivered input does not confirm a sent message. '+json.dumps(dict(self.counts,detailed=self.detailed))+
+                    '. Backend service logs are separate and unavailable.')
+
+    def set_detail(self,on):
+        with self.lock:
+            if not self.interactive:return
+            self.flush_words()
+            self.detailed=on is True
+            if self.detailed:self.has_details=True
+            self('log.detail',detailed=self.detailed)
+
+    def transcript(self,role,delta):
+        with self.lock:
+            if not self.detailed or self.failed or not delta:return
+            if self.role!=role:self.flush_words()
+            now=time.monotonic()
+            if not self.words:self.first_ms=int((now-self.started)*1000)
+            self.role=role
+            self.last_delta=now
+            self.words.append(delta)
+
+    def flush_words(self,idle=False):
+        with self.lock:
+            if not self.words or (idle and time.monotonic()-self.last_delta<1.5):return
+            text=''.join(self.words)
+            self.words.clear()
+            self('transcript.message',kind=self.role,message=text,first_ms=self.first_ms)
+
+    def panel(self,kind,value):
+        if not self.detailed:return
+        if kind in ('status','progress','action','result','blocked','error'):
+            self('panel.message',kind=kind,message=value)
+        elif kind=='speaker_error':
+            self('panel.message',kind=kind,message='Output unavailable · Retry')
+        elif kind in ('input','output') and self.local:
+            self('transcript.message',kind=kind,message=value)
 
     def __call__(self,event,*,exc=None,**values):
-        if self.failed: return
+        if self.failed:
+            if event=='log.end':
+                self.secret=''
+                self.words.clear()
+                self.detailed=self.interactive=False
+            return
         try:
             with self.lock:
+                if event in ('log.end','session.ending'):
+                    self.flush_words()
+                if event=='log.end':
+                    self.interactive=self.detailed=False
+                    self.secret=''
                 now=datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
                 row=dict(time=now,ms=int(1000*(time.monotonic()-self.started)),session=self.id,
-                         version=VERSION,event=event if event in EVENTS else 'unknown')
+                         version=VERSION,build=WINDOWS_BUILD if WINDOWS else MAC_BUILD,event=event if event in EVENTS else 'unknown')
                 if exc is not None:
                     self.counts['errors']+=1
                     row['exception']=type(exc).__name__ if type(exc).__name__ in {
@@ -135,6 +243,11 @@ class Journal:
                     if k in ('mode','reason','tool','kind','state','target','stage','code','result','track'):
                         if k=='target' and v=='menu bar': v='menubar'
                         row[k]=v if type(v)==str and v in TAGS else 'unknown'
+                if self.detailed:
+                    try:
+                        row.update(log_details.fields(event,values,self.secret))
+                    except (TypeError,ValueError,RecursionError):
+                        row['detail_unavailable']=True
                 if event=='tool.received': self.counts['tool_calls']+=1
                 if event=='action.replan': self.counts['replans']+=1
                 if event=='review.request': self.counts['reviews']+=1
@@ -142,12 +255,13 @@ class Journal:
                     if row.get('result') in ('delivered','verified'): self.counts['delivered']+=1
                     if row.get('result')=='blocked': self.counts['blocked']+=1
                 if event=='log.end': row.update(self.counts)
-                data=(json.dumps(row,separators=(',',':'))+'\n').encode()
-                fd=os.open(self.path,os.O_WRONLY|os.O_APPEND|os.O_NOFOLLOW|os.O_NONBLOCK)
+                data=(json.dumps(row,separators=(',',':'),ensure_ascii=False)+'\n').encode('utf-8','backslashreplace')
+                if WINDOWS and not owned(self.path.lstat()):raise OSError
+                fd=os.open(self.path,os.O_WRONLY|os.O_APPEND|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0)|getattr(os,'O_BINARY',0))
                 try:
                     st=os.fstat(fd)
-                    if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_nlink!=1
-                            or st.st_mode & 0o077 or st.st_size+len(data)>LIMIT): raise OSError
+                    if (not stat.S_ISREG(st.st_mode) or not owned(st) or st.st_nlink!=1
+                            or (not WINDOWS and st.st_mode & 0o077) or st.st_size+len(data)>(4*LIMIT if self.has_details else LIMIT)): raise OSError
                     if os.write(fd,data)!=len(data): raise OSError
                 finally: os.close(fd)
         except Exception: self.failed=True  # Never interfere with the stop control.

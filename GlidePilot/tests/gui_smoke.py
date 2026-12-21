@@ -1,9 +1,10 @@
 """Run with a window server. All interactions stay inside the app's offline fixture."""
+import tempfile
 import sys
 import time
 import tkinter as tk
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import Pilot
@@ -78,14 +79,39 @@ def run():
         from live_probe import Probe
         from stream_panel import StreamPanel
         assert Probe().picture().size==(960,540)
-        import tempfile, diagnostics
+        import tempfile, diagnostics, conversation_recall
         with tempfile.TemporaryDirectory() as tmp, patch.object(diagnostics,'DIRECTORY',Path(tmp)), \
-             patch.object(StreamPanel,"devices"), patch("stream_panel.timer_preference",return_value=False) as pref, patch("live_probe.run") as probe:
+             patch('stream_panel.CHAT_SWITCH',Path(tmp)/'chat'), patch('conversation_recall.SWITCH',Path(tmp)/'search'),patch('task_memory.SWITCH',Path(tmp)/'remember'), patch('task_memory.FILE',Path(tmp)/'tasks.json'), patch('quick_decisions.DISABLED',Path(tmp)/'quick.txt'), patch('log_details.PREFERENCE',Path(tmp)/'detail.txt'), patch('reply_audio.PREFERENCE',Path(tmp)/'speech.txt'), patch('action_models.PREFERENCE',Path(tmp)/'model.txt'), patch.object(StreamPanel,"devices"), patch("stream_panel.timer_preference",return_value=5) as pref, patch("live_probe.run") as probe:
             app.open_stream()
             app.stream.win.attributes("-alpha",0.0)
             root.update()
             assert app.stream.stop is None and not app.stream.actions.get()
             panel=app.stream
+            import quick_decisions
+            if not quick_decisions.host.WINDOWS:
+                import stream_panel,local_flags
+                assert not panel.model_chat.get()
+                for active in (True,False):
+                    panel.session_menu.invoke(stream_panel.CHAT_MENU)
+                    assert panel.model_chat.get()==active==local_flags.enabled(stream_panel.CHAT_SWITCH)
+                print('Model chat switch and saved preference passed')
+                assert panel.quick.get() and quick_decisions.enabled()
+                panel.session_menu.invoke(quick_decisions.MENU)
+                assert not panel.quick.get() and not quick_decisions.enabled()
+                panel.session_menu.invoke(quick_decisions.MENU)
+                assert panel.quick.get() and quick_decisions.enabled()
+                print('Quick decisions switch and saved preference passed')
+            import reply_audio, log_details
+            assert not panel.detailed.get() and not panel.log_badge['text']
+            panel.session_menu.invoke('Detailed local logs')
+            assert panel.log_badge['text'] and panel.detail_switch.on and log_details.enabled()
+            assert panel.speech_switch.winfo_ismapped() and not panel.spoken.get()
+            assert panel.speech_switch.winfo_y()+panel.speech_switch.winfo_height()<=panel.tools.winfo_y()
+            panel.speech_switch.invoke()
+            assert panel.spoken.get() and panel.speech_switch.on and reply_audio.enabled()
+            assert panel.stop is None and not panel.actions.get()
+            panel.session_menu.invoke('Spoken responses')
+            assert not panel.spoken.get() and not panel.speech_switch.on and not reply_audio.enabled()
             with patch('stream_panel.displays',return_value={3:'External',1:'Built-in'}):
                 panel.refresh_screens()
                 assert panel.display.itemcget(panel.screen_label,'text')=='All 2 displays'
@@ -94,9 +120,35 @@ def run():
             assert panel.win is root and not app.compact_panel.winfo_ismapped() and not app.body.winfo_ismapped()
             assert panel.home.winfo_ismapped() and not panel.settings.winfo_ismapped()
             panel.session_menu.invoke('Start Local Navigation')
-            assert panel.stop is None and 'Control my Mac' in panel.notice
+            assert panel.stop is None and __import__('host').CONTROL in panel.notice
             panel.tools.invoke()
             assert panel.actions.get()
+            if not quick_decisions.host.WINDOWS:
+                assert 'with control' in panel.start_btn.text
+                panel.tools.invoke()
+                assert 'view only' in panel.start_btn.text and 'view only' in panel.session_menu.entrycget(0,'label')
+                panel.tools.invoke()
+                print('Sharing mode visible before starting passed')
+                import codex_test
+                with patch('tkinter.messagebox.askokcancel',return_value=False), patch('codex_test.wait_for_click') as check:
+                    panel.session_menu.invoke(codex_test.MENU)
+                    check.assert_not_called()
+                    assert not panel.typing_cancel
+                with patch('tkinter.messagebox.askokcancel',return_value=True), patch.object(app,'mac_driver'), \
+                     patch('codex_test.wait_for_click',return_value='Verified test draft in Codex.') as check:
+                    panel.session_menu.invoke(codex_test.MENU)
+                    assert panel.page is panel.typing_page and not panel.stop
+                    panel.start_sharing()
+                    wait(lambda:panel.page is panel.home)
+                    assert not panel.stop and 'Verified test' in panel.stats['text']
+                    check.assert_called_once()
+                with patch('tkinter.messagebox.askokcancel',return_value=True), patch.object(app,'mac_driver'), \
+                     patch('codex_test.wait_for_click',side_effect=lambda d,c,l:c.wait(.5) and 'Cancelled') as check:
+                    panel.session_menu.invoke(codex_test.MENU)
+                    token=panel.typing_cancel
+                    panel.escape()
+                    assert token.is_set() and panel.page is panel.home and not panel.stop
+                print('Offline unsent Codex test, explicit approval, cancellation and muted result passed')
             with patch.object(panel,'start') as launch:
                 panel.session_menu.invoke('Start Local Navigation')
                 launch.assert_called_once_with(False,local=True)
@@ -104,17 +156,100 @@ def run():
             panel.gear.invoke()
             root.update()
             assert panel.settings.winfo_ismapped() and not panel.home.winfo_ismapped()
-            assert not panel.no_limit.on and '5 min' in panel.billing['text']
-            panel.no_limit.invoke()
-            pref.assert_called_with(True)
-            assert panel.unlimited.get() and 'No time limit' in panel.billing['text']
-            panel.session_menu.invoke('No time limit')
-            pref.assert_called_with(False)
-            assert not panel.no_limit.on
-            panel.no_limit.invoke()
+            if not quick_decisions.host.WINDOWS:
+                import task_memory
+                panel.memory_button.invoke()
+                root.update()
+                assert panel.history.winfo_ismapped() and not panel.memory_switch.on
+                assert panel.memory_switch.winfo_ismapped() and panel.clear_button.winfo_ismapped()
+                panel.memory_switch.invoke()
+                assert panel.memory_switch.on and task_memory.enabled()
+                assert panel.memory_note.winfo_reqheight()<=panel.memory_note.winfo_height()
+                assert panel.search_switch.winfo_ismapped() and not panel.search_switch.on
+                panel.search_switch.invoke()
+                assert panel.search_switch.on and local_flags.enabled(conversation_recall.SWITCH)
+                panel.session_menu.invoke(conversation_recall.MENU)
+                assert not panel.search_switch.on and not local_flags.enabled(conversation_recall.SWITCH)
+                assert panel.privacy.winfo_reqwidth()<=350
+                task_memory.History(Mock()).finish('Blocked','Sample task')
+                panel.session_menu.invoke(task_memory.MENU)
+                assert not panel.remember.get() and not task_memory.enabled() and task_memory.load()
+                panel.session_menu.invoke('Review task memory')
+                assert 'Sample task' in panel.memory_text.get('1.0','end')
+                with patch('tkinter.messagebox.askyesno',side_effect=[False,True]):
+                    panel.clear_button.invoke()
+                    assert task_memory.load()
+                    panel.clear_button.invoke()
+                    assert not task_memory.FILE.exists()
+                panel.escape()
+                root.update()
+                assert panel.page is panel.settings
+                print('Memory review, independent switch, retention and clear confirmation passed')
+            assert panel.detail_switch.winfo_ismapped()
+            assert panel.logstate.winfo_reqheight()<=panel.logstate.winfo_height()
+            assert panel.advanced.winfo_y()+panel.advanced.winfo_height()<=panel.settings.winfo_height()
+            panel.detail_switch.invoke()
+            assert not panel.detailed.get() and not log_details.enabled()
+            panel.detail_switch.invoke()
+            with tempfile.TemporaryDirectory() as tmp, patch('custom_instructions.PREFERENCES',Path(tmp)/'prefs.txt'):
+                panel.personalize.invoke()
+                root.update()
+                assert panel.editor.winfo_ismapped()
+                assert str(panel.session_menu.entrycget('Start Local Navigation','state'))=='disabled'
+                field=panel.instructions
+                field.insert('1.0','Use my library for books.')
+                panel.save_button.invoke()
+                assert panel.page is panel.settings
+                panel.session_menu.invoke('Custom instructions')
+                assert field.get('1.0','end-1c')=='Use my library for books.'
+                field.insert('end','discard')
+                panel.escape()
+                panel.personalize.invoke()
+                assert field.get('1.0','end-1c')=='Use my library for books.'
+                field.delete('1.0','end')
+                panel.save_button.invoke()
+                assert not (Path(tmp)/'prefs.txt').exists()
+                assert panel.page is panel.settings
+            print('Custom instructions saved, reloaded, cancelled and cleared')
+            assert panel.minutes.get()==5 and '5 min' in panel.billing['text']
+            for minutes,amount in [(10,'$0.70'),(20,'$1.40'),(5,'$0.35'),(0,'$0.07/min')]:
+                panel.limits[minutes].invoke()
+                root.update()
+                pref.assert_called_with(minutes)
+                assert panel.minutes.get()==minutes and amount in panel.time_note['text']
+                assert panel.billing.winfo_reqwidth()<=panel.billing.winfo_width()
+                assert panel.time_note.winfo_reqwidth()<=panel.time_note.winfo_width()
+                assert sum(b.style=='start' for b in panel.limits.values())==1
+            panel.time_menu.invoke('20 min')
+            assert panel.minutes.get()==20
+            import action_models
+            for model in action_models.CHOICES:
+                panel.model_menu.invoke(action_models.LABELS[model])
+                assert panel.backend.get()==action_models.selected()==model
+                assert action_models.short_name(model) in panel.billing['text']
+                if not quick_decisions.host.WINDOWS:assert panel.model_buttons[model].style=='start'
+            panel.model_menu.invoke(action_models.LABELS[action_models.ASTRA])
+            print('Saved intelligence choices and menu synchronization passed')
+            panel.time_menu.invoke('No time limit')
+            assert panel.minutes.get()==0
             panel.escape()
             root.update()
             assert panel.home.winfo_ismapped()
+            if not quick_decisions.host.WINDOWS:
+                assert tuple(panel.model_buttons)==action_models.INTELLIGENCE
+                assert panel.intelligence_label.winfo_reqwidth()<=panel.intelligence_label.winfo_width()
+                for model,button in panel.model_buttons.items():
+                    assert button.winfo_ismapped()
+                    assert button.winfo_y()>=panel.stats.winfo_y()+panel.stats.winfo_height()
+                    assert button.winfo_y()+button.winfo_height()<panel.mic.master.winfo_y()
+                    button.invoke()
+                    root.update()
+                    assert panel.backend.get()==action_models.selected()==model
+                    assert action_models.LABELS[model] in panel.billing['text']
+                    assert panel.billing.winfo_reqwidth()<=panel.billing.winfo_width()
+                    assert button.style=='start' and sum(b.style=='start' for b in panel.model_buttons.values())==1
+                    assert panel.stop is None and not panel.actions.get()
+                print('Muted panel Terra, Sol and Astra buttons, layout and persistence passed')
             app.stream.key.delete(0,'end')
             app.stream.probe.invoke()
             assert 'no_key' in app.stream.log.path.read_text()
@@ -126,9 +261,14 @@ def run():
             assert not panel.elapsed
             data=app.stream.log.path.read_text()
             assert 'log.end' in data and 'fixture' not in data
-            with patch('subprocess.Popen') as reveal:
-                app.stream.show_logs()
-                assert reveal.call_args.args[0][-1]==str(app.stream.log.path)
+            if sys.platform=='win32':
+                with patch('os.startfile') as reveal:
+                    app.stream.show_logs()
+                    reveal.assert_called_once_with(Path(tmp))
+            else:
+                with patch('subprocess.Popen') as reveal:
+                    app.stream.show_logs()
+                    assert reveal.call_args.args[0][-1]==str(app.stream.log.path)
             print("Local diagnostics, masked key exclusion and log reveal passed")
             import threading
             with patch.object(panel,'start') as start:
@@ -138,25 +278,180 @@ def run():
             panel.stop=threading.Event()
             panel.testing=False
             panel.lock(True)
+            root.update()
+            assert panel.live_speech.winfo_ismapped()
+            if not quick_decisions.host.WINDOWS:
+                assert panel.session_menu.entrycget('Intelligence model','state')=='disabled'
+                assert panel.session_menu.entrycget(codex_test.MENU,'state')=='disabled'
+                panel.model_buttons[action_models.SOL].invoke()
+                assert panel.backend.get()==action_models.ASTRA
+                from window_recording import Review, DisplayTarget
+                target=Mock(ref='@2',display=(3,False,()))
+                target.name='Example'
+                for kind,accepted in [('record',False),('draft',True),('record_display',False)]:
+                    if kind=='record_display':target=DisplayTarget((3,False,(-1920,0,1920,1080)))
+                    review=Review(kind,target)
+                    panel.show_review(review)
+                    root.update()
+                    if kind=='record_display':
+                        prompt=panel.review_label.cget('text')
+                        assert 'External display 3' in prompt and 'entire display' in prompt
+                    assert panel.review_box.winfo_ismapped() and panel.stop_btn.winfo_ismapped()
+                    assert panel.review_label.winfo_reqheight()<=panel.review_label.winfo_height()
+                    (panel.accept if accepted else panel.decline).invoke()
+                    assert review.done.is_set() and review.accepted is accepted and panel.review is None
+                panel.show_recording('Example')
+                root.update()
+                assert panel.stop_video.winfo_ismapped() and panel.recording_label.winfo_ismapped()
+                assert panel.stop_video.winfo_y()+panel.stop_video.winfo_height()<panel.live_speech.winfo_y()
+                panel.show_recording(None)
+                print('Local draft and recording review, decline and visible stop passed')
+                import panel_recovery as recovery
+                displays=recovery.displays()
+                window=recovery.controls()
+                def visible(did):
+                    x,y,w,h=recovery.bounds(window.frame())
+                    left,bottom,width,height=dict(displays)[did]
+                    return (window.isVisible() and not window.isMiniaturized() and window.alphaValue()==1
+                            and window.isOnActiveSpace() and panel.stop_btn.winfo_ismapped()
+                            and left<=x and bottom<=y and x+w<=left+width and y+h<=bottom+height)
+                for did,(x,y,width,height) in displays:
+                    if width<window.frame().size.width or height<window.frame().size.height:continue
+                    window.setFrameOrigin_((x+30,y+30))
+                    root.update()
+                    root.attributes('-alpha',0.0)
+                    window.orderOut_(None)
+                    result=f'Verified test on display {did}'
+                    panel.events.put(('recording',None))
+                    panel.events.put(('clip_result',result))
+                    wait(lambda:panel.clip_result==result and visible(did),2)
+                    assert not panel.stop_video.winfo_ismapped()
+                    print('Recording recovery passed on display',did)
+                for trigger in (lambda:root.tk.call('::tk::mac::ReopenApplication'),
+                                lambda:panel.session_menu.invoke('Show Controls')):
+                    root.withdraw()
+                    root.update()
+                    assert not window.isVisible()
+                    trigger()
+                    wait(lambda:any(visible(did) for did,_ in displays),2)
+                    assert not panel.stop.is_set()
+                print('Dock reopen handler and Session menu recovered withdrawn controls')
+                import demo_panel
+                if any(name.startswith('Built-in') for name in stream_panel.displays().values()):
+                    import AppKit as A
+                    import visual_loop
+                    panel.session_menu.invoke(demo_panel.MENU)
+                    root.update()
+                    assert panel.demo and panel.demo_on.get()
+                    hud=panel.demo.window
+                    assert hud.ignoresMouseEvents() and not hud.isKeyWindow()
+                    assert hud.collectionBehavior() & A.NSWindowCollectionBehaviorCanJoinAllSpaces
+                    assert hud.collectionBehavior() & A.NSWindowCollectionBehaviorCanJoinAllApplications
+                    assert hud.level()>A.NSFloatingWindowLevel and not hud.hidesOnDeactivate()
+                    assert int(hud.screen().deviceDescription()['NSScreenNumber'])==panel.demo.did
+                    hud.orderOut_(None)
+                    panel.update_demo(True)
+                    root.update()
+                    assert hud.isVisible() and not hud.isKeyWindow()
+                    panel.demo_corner.set('Bottom left')
+                    panel.move_demo()
+                    assert tuple(hud.frame().origin)==panel.demo.origin(hud.screen())
+                    panel.show_recording('Entire display')
+                    panel.update_demo(True)
+                    assert 'REC' in panel.demo.badge.stringValue()
+                    layer=panel.demo.publish()
+                    tile,x,y,width,height=layer.snapshot
+                    assert tile.size==(332,154) and tile.getpixel((60,40))[3]==255
+                    assert tile.getpixel((0,0))[3]==0 and 0<=x<width and 0<=y<height
+                    assert any(r>180 and g<180 for r,g,b,a in tile.crop((205,8,320,35)).getdata())
+                    panel.show_recording(None)
+                    panel.session_menu.invoke(demo_panel.MENU)
+                    assert panel.demo is None and visual_loop.passive_panel is None
+                    assert layer.snapshot is None
+                    print('Demo on built-in display, all Spaces, click-through, corner, recording and recovery passed')
+                panel.clip_result=''
+                root.attributes('-alpha',0.0)
+            assert panel.live_log_badge['text']
+            panel.session_menu.invoke('Detailed local logs')
+            assert not panel.live_log_badge['text'] and not panel.stop.is_set()
+            panel.session_menu.invoke('Detailed local logs')
+            assert panel.live_log_badge['text'] and not panel.stop.is_set()
+            print('Detailed log switches, active indicator and private settings passed')
+            assert panel.live_speech.winfo_y()+panel.live_speech.winfo_height()<=panel.stop_btn.winfo_y()
+            panel.source=Mock()
+            panel.source.speaker.request=None
+            from live_desktop import Mic
+            panel.source.mic=Mic(None,Mock(),panel.stop)
+            assert panel.mute_btn.winfo_ismapped() and panel.mute_btn.text=='Mute mic'
+            assert panel.mute_btn.winfo_x()+panel.mute_btn.winfo_width()<panel.stop_btn.winfo_x()
+            panel.mute_btn.invoke()
+            panel.events.put(('status','Streaming'))
+            wait(lambda:panel.state['text']=='Sharing')
+            assert panel.mute_badge.winfo_ismapped() and not panel.level.winfo_ismapped()
+            assert panel.mute_btn.text=='Unmute mic' and panel.source.mic.muted
+            assert not panel.stop.is_set()
+            panel.source.speaker.enable.assert_not_called()
+            panel.live_speech.invoke()
+            panel.source.speaker.enable.assert_called_once_with(True)
+            assert panel.source.mic.muted
+            panel.session_menu.invoke('Unmute microphone')
+            root.update()
+            assert panel.mute_btn.text=='Mute mic' and not panel.source.mic.muted
+            assert panel.state['text']=='Listening'
+            assert not panel.mute_badge.winfo_ismapped() and panel.level.winfo_ismapped()
+            print('Temporary mic mute, live status, independent output and menu unmute passed')
+            assert panel.live_speech.on and panel.speech_switch.on and not panel.stop.is_set()
+            panel.events.put(('speaker_error',None))
+            panel.events.put(('output','Still captioning'))
+            wait(lambda:panel.answer['text']=='Still captioning')
+            assert not panel.live_speech.on and not panel.stop.is_set()
+            panel.session_menu.invoke('Spoken responses')
+            assert panel.live_speech.on and reply_audio.enabled()
+            panel.mute_btn.invoke()
+            assert panel.source.mic.muted
+            panel.source=None
+            print('Independent spoken responses, captions, retry and live menu passed')
             assert panel.elapsed and 'No time limit' in panel.details['text']
-            assert str(panel.session_menu.entrycget('No time limit','state'))=='disabled'
-            panel.events.put(('stats',({},3671)))
+            assert str(panel.session_menu.entrycget('Session length','state'))=='disabled'
+            panel.events.put(('stats',({'video_seconds':3671},3671)))
             panel.events.put(('action','Delivered input'))
             wait(lambda:panel.action['text']=='Delivered input')
             assert panel.clock['text']=='1:01:11 elapsed'
-            print('No time limit switch, menu, elapsed clock and bounded probe passed')
+            assert panel.cost['text']=='≈$4.28'
+            assert panel.cost.winfo_reqwidth()<=panel.cost.winfo_width()
+            assert panel.clock.winfo_reqwidth()<=panel.clock.winfo_width()
+            print('Time presets, menu, estimated video cost and bounded probe passed')
             assert panel.stop_btn.winfo_ismapped() and not hasattr(panel,'review_row')
             assert panel.stop_btn.winfo_y()+panel.stop_btn.winfo_height()<=panel.live.winfo_height()
             panel.escape()
             assert panel.stop.is_set()
             panel.events.put(('done',None))
             wait(lambda:panel.stop is None)
+            for minutes in (5,10,20):
+                panel.set_limit(minutes)
+                panel.stop=threading.Event()
+                panel.local=minutes==10
+                panel.lock(True)
+                assert not panel.elapsed and panel.session_limit==minutes*60
+                panel.events.put(('stats',({'video_seconds':30},minutes*60-30)))
+                wait(lambda:panel.clock['text'].endswith('left'))
+                assert bool(panel.live_speech.winfo_ismapped()) != panel.local
+                assert panel.mute_btn.winfo_ismapped() and panel.mute_btn.text=='Mute mic'
+                assert not panel.mute_badge.winfo_ismapped()
+                assert panel.cost['text']==('$0.00' if panel.local else '≈$0.04')
+                assert panel.details.winfo_reqwidth()<=panel.details.winfo_width()
+                assert panel.fees.winfo_reqwidth()<=panel.fees.winfo_width()
+                panel.end()
+                panel.events.put(('done',None))
+                wait(lambda:panel.stop is None)
             panel.previous()
             root.update()
             assert app.stream is None and app.compact_panel.winfo_ismapped()
             app.open_stream()
             root.update()
             assert app.stream.win is root and not app.compact_panel.winfo_ismapped()
+            assert app.stream.detail_switch.on and app.stream.log_badge['text']
+            assert app.stream.speech_switch.on and app.stream.stop is None
             app.stream.close()
             print("Single-window navigation, direct actions and emergency stop passed")
             print("Stream UI, offline probe and muted default passed")

@@ -339,7 +339,7 @@ class MacDesktop:
             raise RuntimeError(f"The native control rejected the action ({role}, {error}).")
         return str(role)
 
-    def execute(self,a,frame,stop):
+    def execute(self,a,frame,stop,*,guard=None):
         Q=self.q
         if stop.is_set(): raise Cancelled()
         if self.foreground()[0] != frame.target_pid: raise RuntimeError("Foreground app changed; action blocked.")
@@ -347,7 +347,7 @@ class MacDesktop:
             raise RuntimeError("Permission to control this app is missing.")
         scoped = getattr(self, "target_only", False) or not self.input_allowed()
         def deliver(event):
-            if scoped:
+            if scoped or a.kind=='type':
                 Q.CGEventPostToPid(frame.target_pid,event)
             else:
                 Q.CGEventPost(Q.kCGHIDEventTap,event)
@@ -358,7 +358,7 @@ class MacDesktop:
         if scoped and a.kind in {"double_click","right_click","scroll","point"}:
             raise RuntimeError("This action is unavailable in app-specific control mode.")
         def post(event):
-            if stop.is_set(): raise Cancelled()
+            if stop.is_set() or (guard is not None and not guard()): raise Cancelled()
             if event is None: raise RuntimeError("Unable to create input event.")
             if self.foreground()[0] != frame.target_pid:
                 raise RuntimeError("Foreground changed before input. Stopped.")
@@ -387,18 +387,15 @@ class MacDesktop:
         elif a.kind=="scroll":
             post(Q.CGEventCreateScrollWheelEvent(None,Q.kCGScrollEventUnitLine,1,a.delta))
         elif a.kind=="key":
-            codes={"a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,
-                   "w":13,"e":14,"r":15,"y":16,"t":17,"1":18,"2":19,"3":20,"4":21,"6":22,"5":23,
-                   "leftbracket":33,"rightbracket":30,"plus":24,"9":25,"7":26,"minus":27,"8":28,"0":29,"o":31,"u":32,"i":34,
-                   "p":35,"enter":36,"l":37,"j":38,"k":40,"comma":43,"slash":44,"n":45,"m":46,
-                   "period":47,"tab":48,"space":49,"backspace":51,"escape":53,"home":115,"pageup":116,
-                   "delete":117,"end":119,"pagedown":121,"left":123,"right":124,"down":125,"up":126}
+            from mac_keys import CODES
             flags={"cmd":Q.kCGEventFlagMaskCommand,"ctrl":Q.kCGEventFlagMaskControl,
                    "shift":Q.kCGEventFlagMaskShift,"option":Q.kCGEventFlagMaskAlternate}
             parts=a.key.split("+"); mask=0
             for mod in parts[:-1]: mask|=flags[mod]
             if parts[-1]=="plus": mask|=flags["shift"]
-            code=codes[parts[-1]]
+            code=CODES[parts[-1]]
+            if parts[-1].startswith('numpad'): mask|=Q.kCGEventFlagMaskNumericPad
+            if parts[-1].startswith('f') and parts[-1][1:].isdigit(): mask|=Q.kCGEventFlagMaskSecondaryFn
             down=Q.CGEventCreateKeyboardEvent(None,code,True); up=Q.CGEventCreateKeyboardEvent(None,code,False)
             Q.CGEventSetFlags(down,mask);Q.CGEventSetFlags(up,mask);post(down);deliver(up)
         elif a.kind=="type":
@@ -409,6 +406,9 @@ class MacDesktop:
                 chunk=a.text[offset:offset+20]
                 count=len(chunk.encode("utf-16-le"))//2
                 down=Q.CGEventCreateKeyboardEvent(None,0,True);up=Q.CGEventCreateKeyboardEvent(None,0,False)
+                # Never inherit Command/Option flags from a recent shortcut.
+                Q.CGEventSetFlags(down,0)
+                Q.CGEventSetFlags(up,0)
                 Q.CGEventKeyboardSetUnicodeString(down,count,chunk)
                 Q.CGEventKeyboardSetUnicodeString(up,count,chunk)
                 post(down);deliver(up)

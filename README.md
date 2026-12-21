@@ -1,16 +1,59 @@
 # GlidePilot
 
-**Control your Mac by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
+| Platform | Source in this checkout | Existing download |
+| --- | --- | --- |
+| Apple Silicon, macOS 14+ | [0.11.3 build 62](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
+| Windows 11 x64 | [Windows preview, build 44](windows/README.md) · [Build and test](windows/BUILD.md) | [Preview 2](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-windows-preview.2) |
+
+For Demo mode, recording, task memory and conversation search, use the Mac build 62 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
+
+**Control your desktop by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
 
 Imagine you have a note on your laptop and a folder on a second display. You say *“Find the Blue Kite note, open it, then move it into Flight Archive.”* GlidePilot can search for the file, bring the right window forward and move the document. You can speak again to change direction. There is no wake word or display picker.
 
-[Download for Mac](https://github.com/herbertstreicher/GlidePilot/releases/latest) · [Run from source](#run-from-source) · [How it works](#how-it-works) · [Contribute](CONTRIBUTING.md) · [Report a barrier](https://github.com/herbertstreicher/GlidePilot/issues/new/choose) · [MIT license](LICENSE)
+[How it works](#how-it-works) · [Contribute](CONTRIBUTING.md) · [Report a barrier](https://github.com/herbertstreicher/GlidePilot/issues/new/choose) · [MIT license](LICENSE)
 
 ## Help make this usable
 
 We want to hear from people who rely on voice or alternative input every day. Tell us one task you want to do, what got in the way and how you would know it worked. A short description in your own words is enough. No code or recordings required.
 
 Good places to start include keyboard and VoiceOver access to **End & mute**, handling natural pauses without losing a task, and checking that an edit took effect across different display sizes. See [contribution ideas and test instructions](CONTRIBUTING.md).
+
+## Mac build 62 in this checkout
+
+Use [Demo mode](GlidePilot/README.md#demo-mode) to show a compact GlidePilot panel on the built-in display while recording. A local rehearsal is available without starting Live.
+
+When a delegated desktop request gets no tool call or answer, GlidePilot asks Live to reassess it once and displays a warning if the wait continues. Long plan notes are shortened locally. [Recovery and memory limits](GlidePilot/README.md#temporary-microphone-mute-and-goal-continuity).
+
+In **Settings → Memory**, keep short plans across launches and optionally search previous conversations. With search enabled, relevant speech from retained local logs can be shared with OpenAI during Live control. [How conversation search works](GlidePilot/README.md#search-past-conversations).
+
+Use **Mute mic** during a session to temporarily silence microphone input. Sharing, recording, replies and Live charges continue. Use **End & mute** to disconnect. Live control can track a short goal summary across interruptions and check for conflicting stop replies. [Microphone and goal controls](GlidePilot/README.md#temporary-microphone-mute-and-goal-continuity).
+
+Use **Session → Test Codex typing…** while muted to verify an unsent draft in an empty Codex message box. This test runs locally without an API call. [Codex typing and safeguards](GlidePilot/README.md#mac-chat-and-local-diagnostics).
+
+[Local recording](GlidePilot/README.md#local-window-and-display-recording) saves one confirmed window or one entire selected display as a local, silent MP4. Controls return after recording and can be recalled from the Dock or Session menu. Codex can insert at a verified empty caret for ambiguous suggestions. By default, replacing an existing draft requires visible approval. **Session → Let the model edit and send chats directly** allows unprompted replacement, typing, clicks and submission in Codex and ChatGPT.
+
+[Task memory](GlidePilot/README.md#task-memory) can save the 50 most recent Live desktop task summaries locally across restarts. Review, disable or clear them while muted in **Settings → Memory**.
+
+[Quick decisions](GlidePilot/README.md#quick-decisions) selects relevant context for observations and action results, including window references and access checks. Astra remains the default action model. [Chat checks](GlidePilot/README.md#mac-chat-and-local-diagnostics) verify the selected conversation and focused editor before input.
+
+Live Mac control can type in visually focused custom editors, use function and keypad keys, and click or drag with the middle mouse button. [How custom input works](GlidePilot/README.md#custom-editors-and-canvas-controls)
+
+**Detailed local logs** can save conversation text, desktop action arguments and results on this computer for troubleshooting. They can include private information. [How to turn detailed logs on or off](GlidePilot/README.md#detailed-local-logs)
+
+**Spoken responses** lets you hear Live replies through your audio output. Switch it on or off before or during sharing without changing voice input, captions or desktop control. It starts off and remembers your choice. [Using spoken responses](GlidePilot/README.md#spoken-responses)
+
+Use **Settings → Custom instructions** while muted to save nicknames, preferred apps and other defaults. Your Mac stores them locally. Each Live session shares the full text with OpenAI, including in view-only mode. [How to edit or clear your instructions](GlidePilot/README.md#custom-instructions).
+
+### Pointer and field checks from build 43
+
+This version can check initial click targets against recent frames and a new capture. It can ask the active app to expose missing text controls. See the [control notes](GlidePilot/README.md#first-pointer-action-and-missing-fields-in-build-43).
+
+### Ordered actions from build 42
+
+GlidePilot can run an ordered group of visible clicks, window focus and keystrokes from one model request. It checks the target at each step and sends the final view back. Control stays interruptible. When the model needs to inspect new information, it can request another turn.
+
+While muted, choose **Settings → Session length** for 5, 10 or 20 minutes, or No time limit. The timer estimates active video charges. Backend model and tool charges are separate. On Mac, choose GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra (default) under **Intelligence** on the muted panel or in **Session → Intelligence model**. GlidePilot remembers the selection locally. See the [model and billing guide](GlidePilot/README.md#live-action-model). The build 40 download below predates these changes.
 
 ## Faster navigation in 0.11.3 build 40
 
@@ -23,9 +66,11 @@ Use **Start sharing** for open-ended work. Live can now group up to four navigat
 - **Live sessions cost money.** This version uses the OpenAI Live API and requires a project key with access to the configured model, `gpt-live-1.2`. A ChatGPT subscription alone does not enable this mode. The **Test API** button also makes a paid call.
 - **Sharing includes every active display and microphone audio.** OpenAI may also receive visible control labels and states, close-ups, window geometry, matching filenames, paths and metadata. Close sensitive content on every screen first. View-only sharing still sends audio and video.
 - **Mac control acts without per-step confirmation.** Nearby voices, misleading content and model mistakes can cause unintended actions, including typing in Terminal, sending messages or moving files to Trash. Try a disposable document first. Avoid sensitive tasks.
-- **Plan how you will stop.** The app opens muted. Choose **End & mute** or press **Escape** with the GlidePilot panel focused. A spoken stop depends on network and model response. Ending a session cannot undo actions already taken. Sessions stop after five minutes by default. While muted, turn on **Settings → No time limit** to keep sharing until you stop or the service disconnects. This choice is saved. API charges continue while sharing. Spoken replies are off.
+- **Plan how you will stop.** The app opens muted. Choose **End & mute** or press **Escape** with the GlidePilot panel focused. A spoken stop depends on network and model response. Ending a session cannot undo actions already taken. Sessions stop after five minutes by default. While muted, select **No time limit** in Settings to keep sharing until you stop or the service disconnects. This choice is saved. API charges continue while sharing. Spoken replies default to off.
 
 ## Download the Mac app
+
+These steps install the older build 40 archive. For build 62, use a checkout containing [the build 62 version file](GlidePilot/app_version.py) and follow the source instructions below.
 
 1. Download **GlidePilot-0.11.3-build40-Apple-Silicon.zip** from [GitHub Releases](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-build40). Requires Apple Silicon and macOS 14 or later. No separate Python installation or build is needed.
 2. Unzip the archive and move the entire GlidePilot folder to Applications. Open **GlidePilot.app**. The app is signed locally and has no Apple notarization. If macOS blocks the launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only proceed if you trust the download.
@@ -34,11 +79,9 @@ Use **Start sharing** for open-ended work. Live can now group up to four navigat
 
 ## Run from source
 
-Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime.
+Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime. From the repository root, confirm that `GlidePilot/app_version.py` contains `MAC_BUILD = 62` before following the build 62 guide.
 
 ```sh
-git clone https://github.com/herbertstreicher/GlidePilot.git
-cd GlidePilot
 python3.12 -c 'import tkinter'
 GLIDEPILOT_PYTHON=python3.12 bash GlidePilot/Launch.command
 ```

@@ -1,5 +1,6 @@
 """Strict proposal protocol. The model never receives programmatic desktop access."""
 from __future__ import annotations
+from host import WINDOWS
 import dataclasses
 import json
 import re
@@ -14,6 +15,12 @@ KEYS = {
     *[str(x) for x in range(10)], "plus", "minus", "leftbracket", "rightbracket", "comma", "period", "slash",
 }
 MODIFIERS = {"cmd", "shift", "ctrl", "option"}
+if WINDOWS:
+    MODIFIERS.update({"win","alt"})
+    KEYS.update({"insert","win","printscreen",*(f"f{n}" for n in range(1,25))})
+else:
+    from mac_keys import CODES
+    KEYS.update(CODES)
 RISKS = {"routine", "confirm"}
 # These are conservative tripwires, NOT a semantic security classifier.
 SENSITIVE = re.compile(
@@ -56,6 +63,9 @@ key (only for key, e.g. enter, cmd+a, shift+tab, cmd+left);
 delta (only for scroll, -6..6 nonzero; positive = up, negative = down).
 Example: {"kind":"click","reason":"Select the Search field","risk":"routine","x":480,"y":90}
 """
+if WINDOWS:
+    SYSTEM=SYSTEM.replace("macOS","Windows 11").replace("cmd+","ctrl+")
+
 @dataclasses.dataclass(frozen=True)
 class Action:
     kind: str
@@ -81,7 +91,7 @@ class Action:
         if self.kind == "type": return f"type {len(self.text or '')} characters — {self.reason}"
         return self.describe()
 
-def parse_action(raw: str) -> Action:
+def parse_action(raw: str, *, type_limit=2000) -> Action:
     raw = raw.strip()
     if raw.startswith("```"):
         raw = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", raw, flags=re.I)
@@ -112,7 +122,7 @@ def parse_action(raw: str) -> Action:
     if "delta" in required and (type(obj["delta"]) is not int or not -6 <= obj["delta"] <= 6 or obj["delta"] == 0):
         raise ValueError("Scroll is out of range")
     if "text" in required:
-        if not isinstance(obj["text"],str) or not obj["text"].strip() or len(obj["text"]) > (2000 if kind=="type" else 4000): raise ValueError("Invalid text")
+        if not isinstance(obj["text"],str) or not obj["text"].strip() or len(obj["text"]) > (type_limit if kind=="type" else 4000): raise ValueError("Invalid text")
         if kind == "type" and any(ord(c)<32 or ord(c)==127 for c in obj["text"]):
             raise ValueError("Typing cannot contain control characters or line breaks; use a separate key action")
     if "key" in required:

@@ -18,7 +18,9 @@ cp *.py "$pilot/"
 cp tests/gui_smoke.py "$pilot/"
 cp tests/make_fixtures.py "$pilot/"
 cp README.md "$d/Resources/README.md"
-/usr/libexec/PlistBuddy -c "Set CFBundleIdentifier local.glidepilot.optic" -c "Set NSScreenCaptureUsageDescription Share target window images, or all active displays while streaming to OpenAI." -c "Set CFBundleVersion 40" -c "Set CFBundleShortVersionString 0.11.3" -c "Set CFBundleDisplayName GlidePilot 0.11.3" "$d/Info.plist"
+build=$(awk '$1=="MAC_BUILD" {print $3}' app_version.py)
+test -n "$build"
+/usr/libexec/PlistBuddy -c "Set CFBundleIdentifier local.glidepilot.optic" -c "Set NSScreenCaptureUsageDescription Share target window images, or all active displays while streaming to OpenAI." -c "Set CFBundleVersion $build" -c "Set CFBundleShortVersionString 0.11.3" -c "Set CFBundleDisplayName GlidePilot 0.11.3" "$d/Info.plist"
 codesign --force --sign - "$dst"
 codesign --verify --strict "$dst"
 "$d/MacOS/GlidePilot" --smoke-test

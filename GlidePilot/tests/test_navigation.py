@@ -214,14 +214,15 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             return 'ok'
         with patch.dict(os.environ,GLIDEPILOT_ACTION_MODEL='gpt-alternate'):
             self.assertEqual(await self.c.negotiate(offer,'test','sdp'),'ok')
-        self.assertEqual(calls,['gpt-alternate',DEFAULT_ACTION_MODEL])
+        self.assertEqual(calls,['gpt-alternate','gpt-6-luna'])
 
     async def test_model_timeout_never_retried(self):
         with patch.dict(os.environ,GLIDEPILOT_ACTION_MODEL='gpt-alternate'):
             offer=Mock(side_effect=LiveError('timeout'))
             with self.assertRaises(LiveError):await self.c.negotiate(offer,'test','sdp')
             offer.assert_called_once()
-        with patch.dict(os.environ,GLIDEPILOT_ACTION_MODEL='invalid choice'):
+        with patch.dict(os.environ,GLIDEPILOT_ACTION_MODEL='invalid choice'), patch('action_models.PREFERENCE') as pref:
+            pref.is_file.return_value=False
             self.assertEqual(config(True)['delegation']['responses']['model'],DEFAULT_ACTION_MODEL)
 
     async def test_stop_fragment_after_speech_interrupts_before_wait(self):
@@ -260,6 +261,23 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         def reset():
             self.s.stop.set()
         decoder.reset.side_effect=reset
+        with patch.object(self.s,'connected'),patch('mac_actions.open_app') as launch:
+            mic.frames.append(np.zeros(320))
+            await asyncio.wait_for(self.local.run(decoder),2)
+            decoder.reset.assert_called_once()
+            launch.assert_not_called()
+
+    async def test_mute_discards_inflight_local_command_even_after_quick_unmute(self):
+        decoder=Mock()
+        mic=self.s.mic
+        mic.rate=16000
+        mic.last=time.monotonic()
+        def feed(*unused):
+            mic.set_muted(True)
+            mic.set_muted(False)
+            return 'final','open safari'
+        decoder.feed.side_effect=feed
+        decoder.reset.side_effect=self.s.stop.set
         with patch.object(self.s,'connected'),patch('mac_actions.open_app') as launch:
             mic.frames.append(np.zeros(320))
             await asyncio.wait_for(self.local.run(decoder),2)

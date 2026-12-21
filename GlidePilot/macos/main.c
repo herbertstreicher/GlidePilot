@@ -40,6 +40,25 @@ int main(int argc, char **argv) {
         args[4] = "import sys, os; sys.path.insert(0, os.path.join(sys.argv[1], 'pilot')); "
                   "import app_check; app_check.run('TextEdit')";
     }
+    if (argc == 2 && !strcmp(argv[1], "--request-screen")) {
+        args[4] = "import sys, os; sys.path.insert(0, os.path.join(sys.argv[1], 'pilot')); "
+                  "import app_check; app_check.request_permission('screen')";
+    }
+    if (argc == 2 && !strcmp(argv[1], "--request-control")) {
+        args[4] = "import sys, os; sys.path.insert(0, os.path.join(sys.argv[1], 'pilot')); "
+                  "import app_check; app_check.request_permission('control')";
+    }
+    if (argc == 2 && !strcmp(argv[1], "--request-microphone")) {
+        args[4] = "import sys, os; sys.path.insert(0, os.path.join(sys.argv[1], 'pilot')); "
+                  "import app_check; app_check.request_permission('microphone')";
+    }
+    if (argc == 5 && !strcmp(argv[1], "--check-visual-entry")) {
+        char *check[] = {base, "-I", "-B", "-c",
+            "import sys, os; sys.path.insert(0, os.path.join(sys.argv[1], 'pilot')); "
+            "import app_check; app_check.check_entry(*sys.argv[2:])",
+            resources, argv[2], argv[3], argv[4], NULL};
+        return python(9, check);
+    }
     if (argc == 2 && !strcmp(argv[1], "--check-permissions")) {
         args[4] = "import sys, os; sys.path.insert(0, os.path.join(sys.argv[1], 'pilot')); "
                   "import app_check; app_check.run('Permissions')";

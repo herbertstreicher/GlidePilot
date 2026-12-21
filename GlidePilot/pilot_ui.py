@@ -1,5 +1,6 @@
 """Small reusable controls for the single-window Stream view."""
 import math
+from host import WINDOWS
 import tkinter as tk
 from tkinter import font as tkfont
 from PIL import Image, ImageDraw, ImageTk
@@ -13,12 +14,12 @@ MINT='#68e5c6'
 WARN='#ffca84'
 STOP='#ffaca1'
 WIDTH=398
-HEIGHT=504
+HEIGHT=554
 PAD=24
 INNER=WIDTH-2*PAD
 
 def font(size,bold=False):
-    return ('Helvetica Neue',-round(size*1.09),'bold' if bold else 'normal')
+    return ('Segoe UI' if WINDOWS else 'Helvetica Neue',-round(size*1.09),'bold' if bold else 'normal')
 
 def label(p,text='',size=13,fg=LIGHT,bold=False,align='left',**kw):
     return tk.Label(p,text=text,font=font(size,bold),bg=kw.pop('bg',BG),fg=fg,
@@ -43,6 +44,10 @@ def symbol(c,kind,x,y,col):
         c.create_arc(x-7,y-6,x+7,y+7,start=180,extent=180,outline=col,width=1.6,style='arc')
         line(0,7,0,10)
         line(-3,10,3,10)
+    elif kind=='speaker':
+        line(-10,-3,-6,-3,0,-8,0,8,-6,3,-10,3,-10,-3)
+        for r in (5,9):
+            c.create_arc(x-r,y-r,x+r,y+r,start=-52,extent=104,outline=col,width=1.7,style='arc')
     elif kind=='screen':
         rect(c,x-10,y-8,20,14,3,col)
         rect(c,x-8.4,y-6.4,16.8,10.8,1.6,c.base)
@@ -162,14 +167,16 @@ def brand(parent):
 
 class Wave(tk.Canvas):
     """Static waveform illustration for the muted state."""
-    def __init__(self,p):
-        super().__init__(p,bg=BG,bd=0,highlightthickness=0,width=INNER,height=87)
+    def __init__(self,p,height=87):
+        self.center=height//2
+        super().__init__(p,bg=BG,bd=0,highlightthickness=0,width=INNER,height=height)
         bg=Image.new('RGB',(INNER,87),BG)
         d=ImageDraw.Draw(bg)
         for x in range(INNER):
             for y in range(87):
                 t=math.exp(-((x-INNER/2)/90)**2-((y-43)/36)**2)
                 if t>.02: d.point((x,y),(16,23+int(22*t),34+int(22*t)))
+        if height!=87:bg=bg.resize((INNER,height),Image.Resampling.LANCZOS)
         self.halo=ImageTk.PhotoImage(bg)
         self.create_image(0,0,image=self.halo,anchor='nw')
         self.bars=[]
@@ -177,7 +184,7 @@ class Wave(tk.Canvas):
             x=INNER/2+j*7
             t=1-(abs(j)/23)**1.5
             col='#%02x%02x%02x'%(int(38+65*t),int(68+161*t),int(85+113*t))
-            self.bars.append(self.create_line(x,42,x,44,width=3.5,fill=col,capstyle='round'))
+            self.bars.append(self.create_line(x,self.center-1,x,self.center+1,width=3.5,fill=col,capstyle='round'))
         self.draw()
     def draw(self,level=None,phase=0):
         for i,bar in enumerate(self.bars):
@@ -185,4 +192,5 @@ class Wave(tk.Canvas):
             x=INNER/2+j*7
             a=math.exp(-(j/9)**2)*(.28+.72*math.cos(j*.39+phase)**2)
             h=1+(.55+.45*math.sin(1.93*j+2+phase)**2)*(32 if level is None else 3+34*level)*a
-            self.coords(bar,x,43-h,x,43+h)
+            h*=self.center/43
+            self.coords(bar,x,self.center-h,x,self.center+h)

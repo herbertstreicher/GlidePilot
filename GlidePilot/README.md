@@ -1,10 +1,26 @@
-# GlidePilot 0.11.3 for macOS
+# GlidePilot 0.11.3 build 62 for macOS
 
-> [Download the Mac app or run from source](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 62 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+
+## Temporary microphone mute and goal continuity
+
+**Mute mic** beside **End & mute** temporarily silences microphone input. Use **Unmute mic** or the Session menu to listen again. The microphone device stays open. GlidePilot drops buffered input and sends silence during Live sharing. Screens, active recording, spoken replies, desktop control, the timer and Live charges continue. Speech or actions already sent can still take effect. Use **End & mute** or Escape with the panel focused to disconnect. Local Navigation also supports the button and discards partial speech. Each new session starts with input enabled.
+
+In Live Mac control, a correction interrupts the current action. The model can use `goal_check` to keep a short summary of the goal and limits in the current session. A fresh observation can include progress and an indication that an earlier stop reply conflicted with the speaker’s intent. The model must recheck uncertain results. Speech captions and Decisions hints cannot trigger a retry. A request to improve GlidePilot does not grant permission to install or deploy changes.
+
+A spoken acknowledgment can arrive before desktop work starts. After 12 seconds without a first tool or answer, GlidePilot can ask Live once to reassess the pending request. If another 16 seconds pass without progress, GlidePilot shows a warning and stops accepting late actions for that turn. Speak again to continue. Streaming response text and tool arguments defer the check. This reminder can use model tokens. It never issues desktop input or resends a tool result itself.
+
+With task memory on, a new model-written goal summary is also saved as a plan for later sessions. GlidePilot checks up to 512 characters for sensitive material before shortening the note to fit 140 characters including its label. Longer inputs are rejected. An ellipsis marks omitted detail. Check the original conversation for exact constraints. As with other tools, detailed logging can include the summary in tool arguments and results.
+
+## Custom instructions
+
+Before starting a session, open **Settings → Custom instructions** or **Session → Custom instructions**. Use plain language, such as “Use my calendar app for reminders.” Choose **Save** or press ⌘S. Save an empty field to remove the instructions. Escape cancels edits.
+
+GlidePilot stores up to 3,000 characters in a plain text file readable by your macOS account at `~/Library/Application Support/GlidePilot/custom-instructions.txt`. Keep secrets out of it. Each new Live session sends the full text to OpenAI, including in view-only mode. With Mac control enabled, the action model receives it too. These preferences help interpret requests. You can override them by speaking. The app excludes the text from diagnostic logs, Test API and Local Navigation.
 
 ## Local navigation
 
-In this checkout, enable **Control my Mac** and choose **Session → Start Local Navigation**. Wait for the local navigation status. This opens the selected microphone, checks display access and requires full Mac control permission. Local Navigation processes speech and screen images on the Mac without a Live session, API key or API charge. Anyone nearby can issue commands. The five-minute default and **No time limit** setting apply.
+In this checkout, enable **Control my Mac** and choose **Session → Start Local Navigation**. Wait for the local navigation status. This opens the selected microphone, checks display access and requires full Mac control permission. Local Navigation processes speech and screen images on the Mac without a Live session, API key or API charge. Anyone nearby can issue commands. The session length setting applies. The local timer shows $0.00.
 
 Use one complete phrase at a time. Keep the intended window in front while speaking. If GlidePilot itself has focus, start by naming an app.
 
@@ -26,7 +42,99 @@ Local navigation needs the optional English weights under `speech_model/`. A sou
 
 Open **GlidePilot Start.app** to load the saved key. It starts muted. Choose your microphone, enable **Control my Mac** for actions and select **Start sharing**. With GlidePilot in front, Shift–Command–A toggles control and Shift–Command–Return starts sharing. **End & mute** disconnects the stream. Escape works when the panel has focus. While muted the app cannot hear you.
 
-During a paid session GPT-Live-1.2 receives the microphone and video of every active display, including private material that is visible on those screens. Its delegated OpenAI action model receives screen images and window geometry. Nearby speech can trigger actions in any app without a local confirmation prompt. Spoken output stays off. **Settings → Test API** uses synthetic media and simulated controls. It still makes a paid call.
+During a paid session GPT-Live-1.2 receives the microphone and video of every active display, including private material that is visible on those screens. Its delegated OpenAI action model receives screen images and window geometry. Nearby speech can trigger actions in any app without a local confirmation prompt. **Settings → Test API** uses synthetic media and simulated controls. It still makes a paid call.
+
+### Spoken responses
+
+Turn **Spoken responses** on or off before sharing or during a Live session. With GlidePilot in front, use **Session → Spoken responses** or press **Shift–Command–R**. The switch starts off and remembers your choice locally. It plays the Live reply through your system audio output. Use headphones so your microphone does not pick up spoken replies or expose private information to people nearby.
+
+Switching off discards queued speech. Microphone input, captions, desktop control and billing continue unchanged. **End & mute** stops both sharing and playback. If your output device fails, reconnect it and use **Output unavailable · Retry**. Test API and Local Navigation stay silent.
+
+### Live action model
+
+Before starting a session, choose **Terra**, **Sol** or **Astra** under **Intelligence** on the main panel or use **Session → Intelligence model**. The highlighted model plans and requests desktop actions in the next Live control session. The available choices are [GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.3 Astra](https://developers.openai.com/api/docs/models). Astra is the default. The choice is saved locally for the next launch. The three models use low reasoning effort, with no request for priority billing. View-only mode has no desktop action model. Project availability varies. The voice model remains GPT-Live-1.2. [Compare current API rates](https://developers.openai.com/api/docs/pricing).
+
+The model may group up to six known keystrokes, optional text and a verified Return into one `mac_keyboard` call. GlidePilot rechecks the same window and permissions before each input, requires a nonsecure editable field for grouped typing, and withholds the final Return if the field does not match. Partial inputs may already have been delivered. The model receives the resulting view to decide what to do next. No local script interprets a caption as authorization for a Live action.
+
+### Demo mode
+
+Click **Demo mode** on the Mac home panel before sharing. A click-through GlidePilot panel stays on the built-in screen. **Session → Demo corner** changes its position. It shows recent speech, replies, action status, microphone activity and a recording indicator. Captions may contain private information. The large controls and approval prompts prefer a spare display. The overlay does not grant permission, start sharing or start a recording. It resets to off at launch.
+
+For a dry run, choose **Session → Test demo recording…** while muted and confirm the display. This records up to 45 seconds of the built-in screen locally with no microphone, API or computer control. Use **Stop recording** or **End test** to finish earlier. To film real tasks, enable control, start sharing and ask to record the entire built-in display. Check the selected display and confirm. Keep the task windows on that screen. The clip includes visible captions and notifications, with no audio. During the macOS full-screen animation the physical panel can slide with the desktop. For a built-in display recording started in Demo mode, GlidePilot excludes its moving panel and draws its current contents directly into the video at the selected corner. Leave Demo mode enabled throughout the take. The model receives the separate Live stream with GlidePilot windows excluded. Disabling Demo mode removes the overlay. Hiding the app can also hide it.
+
+### Local window and display recording
+
+After a recording finishes, GlidePilot brings the controls back within a connected display. Click the running GlidePilot icon in the Dock or choose **Session → Show Controls** to recover them manually. A pending review appears on a spare display when possible. New speech can cancel a pending review.
+
+During Live Mac control, bring the window you want into focus and ask “Record this window.” Confirm the app and display in GlidePilot and choose **Start recording**. The 30-second prompt expires if unanswered. Recording includes everything shown inside that window, including changes of tab. Avoid private content. There is no audio track. Live sharing still sends your selected desktop context and microphone audio to OpenAI.
+
+To capture an entire display, ask “Record the whole external display” or name the display by its ID. If several displays could match, specify which one. Check the display ID, type and size in the confirmation before choosing **Start recording**. All visible windows, notifications, changes of app and anything else shown on that display may appear in the video. A separate display stays out of the local clip. Live sharing still covers all shared displays.
+
+Choose **Stop recording** on the panel or in the Session menu, or ask GlidePilot to stop recording. Ending sharing also stops the clip. Layout changes stop both modes. Window recording also stops when the window closes, moves or resizes. The recorder never changes targets or switches between modes automatically. Look in `~/Movies/GlidePilot/` for the verified MP4. The clip stays local.
+
+### Task memory
+
+Before starting a session, open **Settings → Memory** or **Session → Review task memory**. Turn on **Remember recent tasks** to keep up to 50 Live plans and task summaries across launches with no expiry. Ask “Where did we leave off?” in a later session. A new installation starts with memory off. Switching it off preserves the notes and stops automatic reads and writes. **Clear task memory** removes the notes after confirmation. Detailed logs have separate controls.
+
+With memory enabled, a Live session sends the saved summaries to OpenAI as historical context for the voice model and, when enabled, the action model. The Live action model can save an agreed plan with goal_check even if no desktop action follows. Up to eight recent plan notes have priority over repetitive activity. A plan can be updated by a later note. Compare timestamps and use the most recent correction. View-only sessions can recall them. Local Navigation and Test API skip memory. Reading the saved notes at startup needs no extra model request. A past report cannot authorize an action. Verify the current screen before continuing unfinished work.
+
+The local file `~/Library/Application Support/GlidePilot/recent-tasks.json` is private to your account and stored in plain text. Entries contain a timestamp, outcome and brief report or action categories. Chat actions use fixed summaries to distinguish drafts, uncertain sends and verified outgoing messages. Memory does not import journals, screenshots, full transcripts or raw tool payloads. Model summaries can contain private details or mistakes. Review them before sharing.
+
+### Search past conversations
+
+Before a session, enable **Settings → Memory → Search past conversations** and **Remember recent tasks** to let the Live action model search prior speech locally on request. Search starts off on new installations. Try “What did we plan last night for the video demo?” A search covers prior GlidePilot Live journals on this Mac, excluding the active session, API tests, screenshots, tool payloads and other apps’ histories. Past speech must have been logged with detailed logging enabled. Turning off task memory disables recall even if the search preference remains on.
+
+The model can request two searches per speech turn. A lookup scans retained journals by session start time and topic, stopping at 32 MiB or about two seconds. “Last night” means sessions starting between 18:00 yesterday and 06:00 today in local time. Each lookup can return up to six short, dated excerpts to OpenAI. These may contain private speech despite filtering. The model may choose a search incorrectly. Turn search off to prevent access through this tool. A missing match is inconclusive, especially with incomplete, expired or filtered journals.
+
+A search creates no additional transcript archive. **Clear task memory** removes notes only. Older speech can still be found while the separate journal files remain and search is enabled. When a journal opens, GlidePilot normally retains up to 40 recent local log files and removes those older than seven days by modification time. Live replies based on recalled text can appear in new detailed logs.
+
+### Quick decisions
+
+**Session → Quick decisions (Luna)** is on by default for live Mac control. Change it before starting a session. GPT-Live uses a [Decisions trigger](https://developers.openai.com/api/docs/guides/decisions-voice) on incoming speech transcripts while the selected action model (Astra by default) handles planning and tools. Decisions usage can incur extra API charges. View only, Test API and Local Navigation skip this feature.
+
+Luna chooses which information to include on a desktop observation or a result after an action. Choices include button and field labels, the active window reference, a message editor check, local session counters, access status and a close-up of a verified conversation. Luna can also select a fresh overview or wait briefly for a pending screen change. After three consecutive identical checks of the same area, GlidePilot ends that task and keeps listening. A choice cannot run a command, grant permission, type, send or declare success. The app never waits for a choice. If it arrives too late, normal observation continues. If OpenAI explicitly rejects the trigger during setup, GlidePilot retries once without it using the same action model.
+
+### Mac chat and local diagnostics
+
+Check the start button for **with control** or **view only** before sharing. The latter lets you ask about the screen with desktop actions disabled.
+
+Before starting a session, choose **Session → Let the model edit and send chats directly** to let the model use clicks, shortcuts, direct typing and Return in Codex and ChatGPT. The choice is saved on this Mac. **When enabled, the model can overwrite an existing draft and send a message without asking for confirmation.** Nearby speech or a model mistake can cause unintended changes. Turn the option off to restore the chat restrictions and **Replace once** prompt. End & mute still stops sharing and control. The local typing test stays draft-only.
+
+In direct mode the model may also use the structured chat tools below for text readback. When a structured send cannot identify a unique Send button, it can use Return once in the focused editor. A previous matching message is reported separately. The app records the selected method in the local journal. A direct click or key event confirms only input delivery. Check for the outgoing message.
+
+With direct mode off, Live with **Control my Mac** enabled checks the active Codex or ChatGPT window, conversation title and focused message field before drafting. It can check and draft in one call. Sending requires a separate step that checks the thread and exact draft again. If macOS cannot identify the thread, editor or Send button, GlidePilot stops. It does not fall back to global typing or Return.
+
+In the restricted mode, after an unsent test, a different spoken request can prepare a new message in the same verified conversation. The app reads the current field again and asks before replacing an existing draft. Asking to send the previous draft requires a fresh exact match. A thread check alone cannot authorize the old text for a new request. Unverified writes remain blocked.
+
+GlidePilot checks placeholder metadata, character counts and caret position to recognize suggestions. In Codex, an ambiguous suggestion with a verified, unselected caret at the start allows insertion only. GlidePilot checks the exact result and stops on a mismatch. With direct mode off, **Replace once** authorizes one replacement in the same editor with the same existing text. This can replace real unsent work. Choose **Cancel** to keep it. A changed conversation, field, selection or draft can still block the write. Sending remains a separate action.
+
+To check typing without starting a session, open a named Codex conversation with an empty message box. Before starting a session, enable **Control my Mac**, choose **Session → Test Codex typing…**, and confirm. Click in the empty Codex box within 20 seconds and keep the pointer there. GlidePilot attempts to insert `GlidePilot test` once, checks the exact draft and leaves it unsent. For an unlabeled native Codex editor with a verified empty caret, GlidePilot sends printable keystrokes directly to that process and checks the draft in short groups. It stops on a mismatch without trying another writer. Remove the test text before continuing. The test uses no API, microphone or screen capture. The diagnostic log records field checks without the conversation title or text.
+
+For a custom chat editor, the app can use a point inside the visibly focused field and a fresh image to check the editor even if it has no label. The field must belong to the same window and expose enough information to verify focus and text. Some Codex inputs appear as unlabeled text fields. A verified click allows one additional focus check on the original thread after two missed checks, before any typing. If direct accessibility editing is unavailable, GlidePilot can send small chunks only to the verified process, checking the thread, editor and text between chunks. Partial drafts are possible if interrupted. An uncertain write is never retried automatically. A chat.guard log entry records the failed check without field contents.
+
+GlidePilot checks that the field clears and the outgoing message appears in the original thread. This confirms what the app displays. It cannot prove server or recipient receipt. An uncertain send is never automatically repeated. A fresh check can inspect the latest visible replies. Repeated focus or stale view failures stop the task until you speak again.
+
+Ask for the current local session log to get its path, counters and permission status. A blocked target can still occur with full control granted. The session_log action shares that summary with the model without opening the changing file or sending its raw contents. Backend service logs are separate and unavailable.
+
+### Custom editors and canvas controls
+
+During Live sharing with **Control my Mac** enabled, ask for a visible action such as “Open Blender’s menu search, type cube and stop before selecting anything.” GlidePilot can use F1 through F20, numeric keypad keys, middle clicks, and left, middle or right drags with an optional modifier.
+
+When an app draws its own editor, the model can inspect the focused field and request a separate visual typing step. GlidePilot checks the current window, visible area, permissions and secure input. It sends one printable line of up to 4,096 characters without pressing Return and returns a new image for inspection. Longer input can be interrupted. Check the visible result before continuing.
+
+The model has to recognize focus from the screen. Within a custom canvas, macOS may not distinguish a text editor from a shortcut target. A misplaced keystroke can trigger an action. Keep credentials out of visual input and start with a disposable project. Apps that block screen capture or generated keystrokes may still need manual input.
+
+### First pointer action and missing fields in build 43
+
+For an initial Screen click, GlidePilot can compare the proposed target in two recent video frames with a fresh local capture before normal pointer checks. The frames remain in memory and are released when the session ends. This shortcut requires a stable owner, window geometry and target patch. It cannot establish which exact frame the model saw. A mismatch requires a new observation. It does not grant keyboard focus.
+
+If an active app exposes no editable field, GlidePilot may request its accessibility tree using [the macOS accessibility attribute documented by Electron](https://www.electronjs.org/docs/latest/tutorial/accessibility). A supported app may keep accessibility enabled until it closes. This does not grant new macOS permissions. A missing, protected or misfocused field still prevents grouped typing. The app does not automatically resubmit an unverified message.
+
+### Ordered actions in build 42
+
+The Live action model can send up to eight actions in one ordered `mac_control` request, including window focus, visible clicks across displays and keyboard entry. GlidePilot validates the whole list, runs it locally, checks cancellation and targets between steps and returns one result view. Coordinates stay tied to the image the model saw. A click followed by grouped typing must focus an editable field at the click location. When a check fails, earlier effects may remain. A fresh model decision is still required for an unseen target or an uncertain outcome.
+
+Standard logs include step categories and timing without key contents or field values. Look for `sequence.step`, `keyboard.sequence`, `input.sent` and `navigation.gap` to distinguish local actions from time spent waiting between requests.
 
 ### Faster Live navigation
 
@@ -38,7 +146,9 @@ After a verified window focus or app activation, GlidePilot can send the focused
 
 ### Session duration
 
-Live sharing stops after five minutes by default. While muted, select **Settings → No time limit** or use the **Session** menu. The preference is saved on this Mac. The clock shows elapsed time when the timer is off. Turn the switch off to restore the countdown. The paid API test keeps its short limit. Sharing still ends on a local stop, disconnect or service limit. GlidePilot will not automatically reconnect. Billing continues while sharing.
+Before starting a session, choose **Settings → Session length** or **Session → Session length**. Options are 5 minutes (default), 10 minutes, 20 minutes and No time limit. The choice is remembered, including a previous unlimited selection. The countdown starts when Live reports that the session has started. An unlimited session shows elapsed time. **End & mute** stops locally. A disconnect or service limit can still end the session. Paid API tests keep their separate 25- or 27-second limits.
+
+The dollar amount next to the timer estimates active video time at [$0.07 per minute including audio](https://developers.openai.com/api/docs/pricing#live-session-duration), prorated per whole second and rounded to US cents for display. Five, ten and twenty full minutes correspond to $0.35, $0.70 and $1.40. Both displays use a single video stream. The estimate excludes backend model, tool and account-specific charges. Check your API usage for billed totals.
 
 ### Bluetooth microphones
 
@@ -48,7 +158,7 @@ If a microphone fails to open, GlidePilot refreshes the device list and retries 
 
 Speak normally. Live interprets your request and its action model chooses where to click or type. It can inspect a close-up without changing the window or choosing a screen. The model can keep the same close-up through a series of edits. It receives the refreshed region and the number of pixels that changed. The pointer check captures its comparison image at the same scale as the selected view. A click in a background window may activate it first. The model checks the next image for the result. A hidden control, protected field, changed target or missing permission can still prevent an action.
 
-During Mac control, desktop tool results can include fresh compressed screenshots or details from both shared displays. These go to OpenAI as additional image input and can increase API charges. GlidePilot keeps this image processing in memory and excludes pixels, captions and typed text from the diagnostic log. Tool output may contain private information. A model can still misread text, target the wrong item or report an incorrect result.
+During Mac control, desktop tool results can include fresh compressed screenshots or details from both shared displays. These go to OpenAI as additional image input and can increase API charges. GlidePilot keeps this image processing in memory and excludes pixels from every log. Detailed local logs can include captions and typed text. Tool output may contain private information. A model can still misread text, target the wrong item or report an incorrect result.
 
 ### Task recovery and download progress
 
@@ -64,7 +174,7 @@ During Live control the model can search by name, list a folder, inspect metadat
 
 The service uses Spotlight, direct checks in common locations and a bounded folder search. A named folder can be on a mounted volume, in iCloud Drive or anywhere accessible to the account. Unindexed locations may need a folder name or path. Large searches can be partial, and macOS access restrictions and Gatekeeper still apply. The service never replaces an existing item. It returns a new reference after moving or renaming an item. An open request means macOS accepted the request. A running app is reported separately if its bundle path matches.
 
-During sharing OpenAI receives matched filenames, paths, types, dates, sizes and action results, including information from outside the visible windows. Files opened on screen can become visible in the video. The file tool does not upload file contents or accept shell commands. Local diagnostics record operations, counts and failure categories without filenames or paths.
+During sharing OpenAI receives matched filenames, paths, types, dates, sizes and action results, including information from outside the visible windows. Files opened on screen can become visible in the video. The file tool does not upload file contents or accept shell commands. Standard diagnostics omit filenames and paths. Detailed logs may include both.
 
 ### Window control and dragging in 0.9.1
 
@@ -84,14 +194,25 @@ The source test tests/native_files.py builds a disposable receipt viewer, search
 
 The bundle executable accepts `--check-inbox` and `--check-displays`. These diagnostics use disposable test windows and no API call. The sample inbox exercises text entry, selection and archiving. The display check verifies a combined frame, a visual click on each screen, repeated focus switches, two native test drops, moving a window across displays and back, and closure of both temporary windows. They test the device layer independently of the model.
 
+## Detailed local logs
+
+Choose **Settings → Detailed local logs** before sharing, or **Session → Detailed local logs** at any time during Live or Local Navigation. The switch defaults to off and remembers your choice. A “Detailed logs on” label appears while enabled. Switching it off saves the current transcript up to that point and stops logging new private text. It leaves earlier entries on disk. Use **Show logs** to find and remove old files in Finder.
+
+Detailed logs are plain text. They can include private speech as text, assistant replies, app messages, typed text, paths, URLs, visible control labels, window information and tool results. GlidePilot filters the configured API key and common credential patterns. Free-form text may still expose sensitive information. Avoid dictating secrets. Do not share logs without reviewing them. The journal does not store raw audio, screenshots or network headers. API tests and startup logs always use standard diagnostics.
+
+- Read `transcript.message` for the conversation. Input is what GlidePilot heard and output is its reply. A pause can split a long message. The first fragment time is `first_ms` for Live.
+- Read `panel.message` for status and error text before shortening for display. `backend.message` contains any final assistant text returned by the action model.
+- Follow the same `seq` from `tool.received.arguments` to `action.result.message` and `tool.returned.output`. These show the requested steps, local outcome and text returned to the model. Check partial results before retrying an action.
+- Use `speaker.setting`, `speaker.open`, `speaker.closed` and `speaker.error` to check audio output separately from microphone input.
+
 ## Find the last session
 
 Open **GlidePilot Start.app** to use your saved key. It opens GlidePilot muted. In the main window, open **Settings** with the gear or ⌘,. **Show logs** selects the current attempt in Finder. After reopening the app, sort by Date Modified and look for the latest file with `"mode":"stream"` in its first line. The short ID in the panel matches the end of the filename.
 
-Each press of **Start sharing** or **Settings → Test API** creates a local JSON Lines file in `~/Library/Logs/GlidePilot`. App launches also have their own file for task status and uncaught Python errors. Each line includes the local time, milliseconds from start and build number. If writing fails, the panel shows **Local log unavailable**. Logs are private to your account. GlidePilot prunes them at log creation after seven days or 40 files and stops writing an individual file at 2 MiB.
+Each press of **Start sharing** or **Settings → Test API** creates a local JSON Lines file in `~/Library/Logs/GlidePilot`. App launches also have their own file for task status and uncaught Python errors. Each line includes the local time, milliseconds from start and build number. If writing fails, the panel shows **Local log unavailable**. Logs are private to your account. GlidePilot prunes them at log creation after seven days or 40 files and stops writing an individual file at 2 MiB for standard logs or 8 MiB for detailed logs.
 
 - Check `preflight.blocked`, `session.error`, `api.error`, `mic.stats` and `media.stats` for permissions, network problems and gaps in audio or video. Packet and frame counts describe local activity. They cannot prove the server received every packet.
-- Follow `delegation.created`, `tool.received`, `action.plan` and `action.result`. The sequence number links each tool call to its result. The log omits the words of your request, keystrokes, URLs, images, audio and window titles.
+- Follow `delegation.created`, `tool.received`, `action.plan` and `action.result`. The sequence number links each tool call to its result. The standard log omits the words of your request, keystrokes, URLs, images, audio and window titles.
 - A delivered click means macOS received input. It does not establish that the task succeeded. A failed target check is returned to the model, which can choose a different step.
 
 ### Measuring navigation
@@ -108,7 +229,7 @@ PYTHONPATH=. python tests/navigation_speech.py
 
 The first command reports aggregates per file without printing session content. The speech check requires the optional model and macOS Samantha. It uses synthesized audio with no microphone or desktop input. Final decode time excludes speaking, endpoint detection and input delivery.
 
-For a controlled model comparison, leave `GLIDEPILOT_ACTION_MODEL` unset for the default `gpt-6-luna`. For a second source launch, set it to a compatible GPT action model available to your project. Live still uses `gpt-live-1.2`. Only an explicit missing-model rejection during negotiation retries the default once. Exclude runs with `model.fallback` from a comparison. No retry occurs for a timeout or a live task. Live tests cost money and share all displays.
+For a controlled model comparison, use the menu or set `GLIDEPILOT_ACTION_MODEL` for a temporary launch override. The override takes priority over the saved choice. Live still uses `gpt-live-1.2`. If the project cannot access the selected intelligence model, choose another model while muted. Only an explicit missing-model rejection for a custom launch override can retry Luna once during negotiation. Exclude runs with `model.fallback` from a comparison. No retry occurs for a timeout or a live task. Live tests cost money and share all displays.
 
 Repeat the same disposable browsing tasks under each setting with the same windows and microphone. Compare first input, inter-call medians, tool and inspection counts, and task time. Separately check successful outcomes, wrong targets, interruptions and retries. A model-reported finish is not independent verification.
 
@@ -140,23 +261,23 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Start on Apple Silicon
 
-1. Open **GlidePilot.app**. The local build includes Python 3.12, Tk, Pillow and PyObjC. No separate developer tools, API key or desktop permissions are needed for the demo. The app is signed locally and has no Apple notarization. If a downloaded copy is blocked, use the source instructions below.
+1. Open **GlidePilot.app**. The local build includes Python 3.12, Tk, Pillow and PyObjC. The scripted offline Documents demo needs no API key or desktop permissions. The separate Demo mode recording test needs screen recording access. The app is signed locally and has no Apple notarization. If a downloaded copy is blocked, use the source instructions below.
 2. To try the offline demo, select Demo in Model settings, enter a sample task and click **Start**. The simulated Documents window highlights a sample document. Check the red target and click **Approve**. Wait for **DONE**. You can also try **Reject**, edit the task, then click **Redirect** to request a new proposal. The demo always follows a scripted sequence.
 3. Open **Model settings** for a real provider. **Done** retains your choices for this app session. Changing routes clears the key, resets the model and returns to Review mode. No credentials or route choices are saved on exit.
 4. Use **Test vision** before granting screen access. It sends a generated image of three colored squares and a short task through the chosen model. The test excludes your screen, actual task and history. It costs one model request and requires a valid completion with the correct colors in order. A pass does not guarantee accurate desktop navigation.
 
 ## Run from source on a Mac
 
-1. Extract this ZIP to a durable folder, such as `~/Applications/GlidePilot` or `~/dev/GlidePilot`.
-2. Make sure Python 3.10 or newer **with Tk** is installed. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
-3. Open Terminal in the extracted **GlidePilot** folder and run:
+1. Use a checkout containing `MAC_BUILD = 62` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
+3. In Terminal, run the launcher from that folder.
 
    ```bash
-   bash Launch.command
+   GLIDEPILOT_PYTHON=python3.12 bash Launch.command
    ```
 
-   The launcher creates a local virtual environment and installs Pillow and the macOS PyObjC framework packages. It changes no system security settings. After setup, running the same launcher reuses the environment.
-4. Follow the demo and model setup above.
+   The launcher creates a local virtual environment and installs the dependencies in `requirements.txt`. It changes no system security settings. After setup, running the same launcher reuses the environment.
+4. The app opens muted. For a local rehearsal choose **Session → Test demo recording…**. It requires screen recording access. For Live, enter your own API key in Settings.
 
 ### Enable real control
 
@@ -288,7 +409,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-The local build used CPython 3.12.16, Pillow 12.3.0, PyObjC 13.1 and Zig 0.14.1 via `--compiler zig cc`. It targets Apple Silicon macOS 14 and newer. It was tested on one Mac. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 62 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

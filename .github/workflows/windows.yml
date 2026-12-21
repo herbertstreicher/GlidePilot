@@ -1,0 +1,45 @@
+name: Windows desktop
+on:
+  push:
+    branches: [windows-11-preview, main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: windows/requirements.lock
+      - name: Install Windows dependencies
+        run: 'python -m pip install --only-binary=:all: -r windows/requirements.lock'
+      - name: Native and shared tests
+        working-directory: GlidePilot
+        run: |
+          python -m compileall -q .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_package.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_port.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_session_timer.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_action_sequence.py
+      - name: Offline desktop checks
+        if: always()
+        working-directory: GlidePilot
+        run: python ../windows/check.py
+      - name: Isolated native action fixture
+        if: always()
+        working-directory: GlidePilot
+        run: python ../windows/runner_check.py
+      - name: Offline browser draft and autocomplete
+        run: python windows/edge_check.py

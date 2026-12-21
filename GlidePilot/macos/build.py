@@ -2,12 +2,14 @@
 from pathlib import Path
 import argparse
 import plistlib
+import runpy
 import shutil
 import subprocess
 from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent
+VERSION = runpy.run_path(str(SOURCE / 'app_version.py'))
 
 
 def icon(path):
@@ -35,7 +37,7 @@ def build(runtime, dest, compiler):
     data = dict(CFBundleName="GlidePilot", CFBundleDisplayName="GlidePilot 0.11.3",
                 CFBundleExecutable="GlidePilot", CFBundlePackageType="APPL",
                 CFBundleIconFile="GlidePilot.icns", CFBundleIdentifier="local.glidepilot.optic",
-                CFBundleShortVersionString="0.11.3", CFBundleVersion="40", NSHighResolutionCapable=True,
+                CFBundleShortVersionString=VERSION['VERSION'], CFBundleVersion=str(VERSION['MAC_BUILD']), NSHighResolutionCapable=True,
                 LSMinimumSystemVersion="14.0",
                 NSMicrophoneUsageDescription="Use local voice recognition or send microphone audio to OpenAI when you explicitly start Stream.",
                 NSScreenCaptureUsageDescription="Share target window images, or all active displays while streaming to OpenAI.")

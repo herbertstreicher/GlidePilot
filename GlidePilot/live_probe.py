@@ -14,7 +14,11 @@ class Probe:
         root = Path(__file__).parent
         with tempfile.TemporaryDirectory() as temp:
             path = root / 'tests' / 'fixtures' / fixture
-            if (root / 'make_fixtures.py').is_file():
+            if __import__('sys').platform=='win32':
+                from winpilot.fixture import generate
+                path=Path(temp)/fixture
+                generate(path)
+            elif (root / 'make_fixtures.py').is_file():
                 from make_fixtures import prepare
                 prepare(Path(temp))
                 path = Path(temp) / fixture
@@ -69,8 +73,11 @@ class ActionProbe(Probe):
         self.brain=DesktopSource(None,None,None,True,report,stop)
         # Entire actuator is replaced, including URL and application launch.
         def simulate(args,cancel,deadline):
-            if args['kind']=='type' and args['text'].strip().casefold()=='green apple':
-                self.dispatched=True
+            groups=args['groups'] if args['kind']=='sequence' else [(args,1)]
+            for part,_ in groups:
+                for step in part.get('steps',[part]):
+                    if step['kind']=='type' and step['text'].strip().casefold()=='green apple':
+                        self.dispatched=True
             return 'Simulated '+args['kind']+' in a blank TextEdit note.'
         self.brain.controls.run=simulate
 
@@ -88,5 +95,5 @@ def run_actions(key,report,stop):
     c=Call(source,stop,report,limit=25)
     asyncio.run(c.run(key))
     report('frames',c.count)
-    if not source.success(c): raise LiveError('TextEdit action could not be verified. No Mac action ran.')
+    if not source.success(c): raise LiveError('TextEdit action could not be verified. No desktop action ran.')
     report('result','PASS · Live delivered a verified simulated TextEdit note.')

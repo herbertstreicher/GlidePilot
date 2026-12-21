@@ -3,6 +3,11 @@ from __future__ import annotations
 import json,os,re,time
 import accessible_controls as semantic
 import navigation
+import host
+from task_memory import PLAN_INPUT
+import chat_route
+import chat_editor
+from window_recording import KINDS as RECORDING
 import visual_loop as visual
 from workspace_control import system_key, raise_window, foreground_frame, surface_action, reveal_app, view_context
 from control_names import norm
@@ -17,6 +22,8 @@ from display_map import DesktopMap,stable,allows,bounds_for,pointer
 
 TASK_ENDS=('finish_task','task_blocked','stop_task','end_sharing')
 KINDS=(*TASK_ENDS,'navigate','scroll_run','magnify','open_url',*OPS,*semantic.KINDS,'raise_window','move_window','observe','reveal_app','open_app','click','double_click','right_click','scroll','point','type','key')
+if not host.WINDOWS: KINDS+=('visual_type','middle_click','session_log','goal_check','recall_history',*chat_route.KINDS,*RECORDING)
+LIVE_TEXT_LIMIT=1400 if host.WINDOWS else 4096
 PROPS={
     'kind':{'type':'string','enum':[k for k in KINDS if k not in ('zoom_window','raise_window')]},
     'app':{'type':'string','description':'Screen for pointer coordinates on the whole desktop. Detail only for coordinates relative to the latest magnified image. Frontmost for keys, typing, observe, magnify and task status. For window operations use @ref from observe. For open_app or reveal_app use an app name. Dock, Desktop or Menu Bar are also available.'},
@@ -25,26 +32,81 @@ PROPS={
     'y':{'type':'integer','description':'Vertical position from selected image top 0 to bottom 1000. Also used for magnify and move_window. Zero when unused.'},
     'delta':{'type':'integer','description':'Scroll or scroll_run lines per step from -6 down to +6 up. Otherwise 0.'},
 }
+if not host.WINDOWS:
+    PROPS['text']['description']+=(' Use record_window alone on an active @window to request local video-only capture. '
+        'Use record_display alone with app "Display N" for one entire display. N must be its actual display ID. '
+        'Use recording_status or stop_recording alone with Frontmost. All recording calls take empty text and zero numbers. '
+        ' Chat actions use app @window. Use zero numbers except chat_check may include x,y in Screen coordinates inside the visibly focused message editor. Only chat_check + chat_draft may be grouped for chat. '
+        'chat_check takes exact visible thread title or empty to refresh a pinned thread. '
+        'chat_draft takes a new message, chat_send takes empty text. session_log uses Frontmost and empty text, alone or followed by observe.'
+        ' recall_history alone uses Frontmost, zero numbers and up to 140 characters of topic keywords, '
+        'optionally with last night, yesterday, today or YYYY-MM-DD. Only for requested conversation recall.'
+        ' goal_check alone uses Frontmost, zero numbers and empty text to recall a session goal, or up to 140 characters '
+        'to update the objective and limits. Omit private details, message bodies and commands.'
+        ' For type, chat_draft and visual_type use 1–4096 printable characters on one line. '
+        'visual_type must be the only action. Set x,y inside the visibly focused custom editor on Screen or Detail. '
+        'No automatic click or submission. For key use f1–f20, numpad0–numpad9, numpadenter, grave, semicolon, quote, equal or backslash as needed.')
+STEP_SCHEMA={'type':'object','properties':PROPS,'required':list(PROPS),'additionalProperties':False}
 MAC_TOOL={'name':'mac_control','type':'function','strict':True,
-          'description':'Observe and operate the Mac. Use finish_task only after confirming the goal, task_blocked only for a real blocker, stop_task on a stop request, end_sharing to disconnect and mute. Use Frontmost for these. One action per call. navigate runs bounded navigation in the front window. scroll_run repeats up to 12 times at a visible front window point.',
-          'parameters':{'type':'object','properties':PROPS,'required':list(PROPS),'additionalProperties':False}}
+          'description':'Observe and operate the Mac. Use finish_task only after confirming the goal, task_blocked only for a real blocker, stop_task on a stop request, end_sharing to disconnect and mute. Use Frontmost for these. Send 1–8 ordered actions per call. Combine known steps, such as focus_window, click, key, type, key. Return one image at the end. Stop and finish actions must stand alone. navigate runs bounded navigation in the front window. scroll_run repeats up to 12 times at a visible front window point.',
+          'parameters':{'type':'object','properties':{'actions':{'type':'array','items':STEP_SCHEMA}},
+                        'required':['actions'],'additionalProperties':False}}
 
 def key_name(text):
     text=text.strip().lower().replace('⌘','cmd+').replace('⇧','shift+').replace('⌥','option+').replace('⌃','ctrl+')
     text=re.sub(r'^(command|cmd|control|ctrl|alt|option|shift)[- ](?=[a-z0-9])',r'\1+',text)
     names={'↩':'enter','newline':'enter','page down':'pagedown','page up':'pageup','return':'enter','escape':'escape','esc':'escape','control':'ctrl','alt':'option','command':'cmd','spacebar':'space'}
+    if not host.WINDOWS:
+        names.update({'numpadperiod':'numpaddecimal','numpaddot':'numpaddecimal',
+                      'numpad.':'numpaddecimal','numpadreturn':'numpadenter',
+                      '=':'equal',';':'semicolon',"'":'quote','`':'grave','backtick':'grave',
+                      chr(92):'backslash',',':'comma','.':'period','/':'slash',
+                      '[':'leftbracket',']':'rightbracket','-':'minus'})
     return '+'.join(names.get(part.strip(),part.strip()) for part in text.casefold().split('+'))
 
 def validate(a):
     if not isinstance(a,dict) or set(a)-{'risk','reason'}!=set(PROPS) or a['kind'] not in KINDS: raise ValueError
     # Older local fixtures include unused metadata. Never evaluate model rationale.
     a=dict(a,risk='routine',reason='Live tool call')
-    for k,n in [('app',96),('text',1400),('reason',180)]:
+    for k,n in [('app',96),('text',LIVE_TEXT_LIMIT if a['kind'] in ('type','visual_type','chat_draft') else 1400),('reason',180)]:
         if not isinstance(a[k],str) or len(a[k])>n or not a[k].isprintable() and a[k]: raise ValueError
     if not norm(a['app']) or re.search(r'[/\\:]|^[-.]|\.\.',a['app']) or norm(a['app'])=='glidepilot': raise ValueError
     for k in ('x','y','delta'):
         if type(a[k])!=int: raise ValueError
     k=a['kind']
+    if k in RECORDING:
+        if a['text'] or a['delta'] or a['x'] or a['y']:raise ValueError
+        if k=='record_window':
+            if not re.fullmatch(r'@[1-9][0-9]*',a['app']):raise ValueError
+        elif k=='record_display':
+            if not re.fullmatch(r'Display [1-9][0-9]{0,9}',a['app']):raise ValueError
+        elif a['app']!='Frontmost':raise ValueError
+        return parse_action(json.dumps(dict(kind='observe',reason=a['reason'],risk=a['risk'])))
+    if k in (*chat_route.KINDS,'session_log','goal_check','recall_history'):
+        if a['delta']:raise ValueError
+        if a['x'] or a['y']:
+            if k!='chat_check' or not a['text'].strip() or not (0<a['x']<=1000 and 0<a['y']<=1000):raise ValueError
+        if k in ('goal_check','recall_history'):
+            if k=='recall_history' and not a['text'].strip():raise ValueError
+            if a['app']!='Frontmost':raise ValueError
+            if k=='recall_history' and len(a['text'])>140:raise ValueError
+            if k=='goal_check' and len(a['text'])>PLAN_INPUT:raise ValueError
+        elif k=='session_log':
+            if a['app']!='Frontmost' or a['text']:raise ValueError
+        elif not re.fullmatch(r'@[1-9][0-9]*',a['app']):raise ValueError
+        if k=='chat_check' and len(a['text'])>256:raise ValueError
+        if k=='chat_draft' and not a['text'].strip():raise ValueError
+        if k=='chat_send' and a['text']:raise ValueError
+        return parse_action(json.dumps(dict(kind='observe',reason=a['reason'],risk=a['risk'])))
+    if k in ('visual_type','middle_click'):
+        if a['app'] not in ('Screen','Detail') or a['delta'] or not (0<=a['x']<=1000 and 0<=a['y']<=1000):
+            raise ValueError
+        if k=='visual_type':
+            return parse_action(json.dumps(dict(kind='type',text=a['text'],reason=a['reason'],risk=a['risk'])),
+                                type_limit=LIVE_TEXT_LIMIT)
+        if a['text']: raise ValueError
+        from core import Action
+        return Action(k,a['reason'],a['risk'],x=a['x'],y=a['y'])
     if k in ('navigate','scroll_run'):
         navigation.validate(a)
         return parse_action(json.dumps(dict(kind='observe',reason=a['reason'],risk=a['risk'])))
@@ -77,7 +139,7 @@ def validate(a):
         if k in ('raise_window','move_window'): fields['kind']='point'
         fields.update(x=a['x'],y=a['y'])
         if k=='scroll': fields['delta']=a['delta']
-    return parse_action(json.dumps(fields))
+    return parse_action(json.dumps(fields),type_limit=LIVE_TEXT_LIMIT)
 
 def clean_app(name):
     return re.sub(r'(?i)\.app$', '', name.strip())
@@ -159,6 +221,8 @@ def snapshot(driver,did,expected,log=None):
 
 def ax_context(d,pid,point):
     """Read labels and roles only. No field values, clipboard or document content."""
+    if getattr(d,'platform',None)=='windows':
+        return d.control_context(pid,point)
     ax=d.ax
     if point:
         err,obj=ax.AXUIElementCopyElementAtPosition(ax.AXUIElementCreateSystemWide(),*point,None)
@@ -179,10 +243,26 @@ def same_patch(before,after,action):
 class Controls:
     def __init__(self,source):
         self.s=source
+        self.chat=chat_route.Chat()
         self.windows=WindowIndex(source)
         self.files=FileService(source)
 
+    def access_summary(self):
+        s=self.s
+        if not s.actions:return 'View-only session. Desktop control is off.'
+        try:
+            screen,control=s.driver.permissions()
+        except Exception:
+            return 'Mac permission status unavailable. Do not infer denial.'
+        s.log('access.check',control=bool(control),ready=bool(screen))
+        return ('Mac session control enabled. Screen recording '+('granted' if screen else 'unavailable')+
+                '. Full Mac control '+('granted' if control else 'unavailable')+
+                '. Protected targets and focus checks can still block individual actions.')
+
     def run(self,args,cancel,deadline):
+        return self.run_step(args,cancel,deadline,lambda:True)
+
+    def run_step(self,args,cancel,deadline,guard,*,keyboard_anchor=None):
         s=self.s
         d=s.driver
         if isinstance(args,dict) and str(args.get('kind','')).startswith('file_'):
@@ -190,15 +270,49 @@ class Controls:
         if isinstance(args,dict) and args.get('kind')=='drag':
             from drag_control import perform_drag
             return perform_drag(self,args,cancel,deadline,same_patch,matches)
+        def valid():
+            return (s.actions and not s.closed and not cancel.is_set() and not s.stop.is_set()
+                    and time.monotonic()<deadline and (not isinstance(s.did,DesktopMap)
+                    or stable(s.did,d.displays())) and guard())
+        if isinstance(args,dict) and args.get('kind')=='log_view':
+            return self.run_step(args['log'],cancel,deadline,guard)
+        if isinstance(args,dict) and args.get('kind')=='chat_prepare':
+            check,draft=args['check'],args['draft']
+            if self.chat.bound:self.chat.bound.send_turn=None
+            if (not valid() or not s.view or s.view.generation!=s.generation
+                    or s.view.keyboard!=visual.focus(d)):
+                return 'No recent display frame. Check the active window in the refreshed image.'
+            result=self.run_step(check,cancel,deadline,guard)
+            if result.startswith('Verified outgoing message'):
+                return 'Stopped. Confirmed the previous outgoing message only. No new draft prepared.'
+            if not result.startswith('Verified thread and composer.'):return result
+            return self.run_step(draft,cancel,deadline,guard)
+        if isinstance(args,dict) and args.get('kind')=='sequence':
+            import action_sequence
+            return action_sequence.run(self,args,cancel,deadline,valid)
+        if isinstance(args,dict) and args.get('kind')=='keyboard':
+            import keyboard_sequence
+            return keyboard_sequence.run(self,args,cancel,deadline,valid,bound_window=keyboard_anchor)
         try: a=validate(args)
         except (ValueError,TypeError):
             if isinstance(args,dict) and args.get('kind')=='key':
                 return 'Invalid key. Use one key like enter, tab or escape or one chord such as cmd+a in text. Set x, y and delta to 0.'
             return 'Invalid Mac action. No input sent.'
-        def valid(): return s.actions and not s.closed and not cancel.is_set() and not s.stop.is_set() and time.monotonic()<deadline and (not isinstance(s.did,DesktopMap) or stable(s.did,d.displays()))
         app=args['app']
         if not s.actions: return 'No action authorized.'
         if not valid(): return 'Cancelled.'
+        if args['kind'] in RECORDING:
+            if not s.recording or not s.visual:return 'Stopped. Recording is available only in Live Mac control.'
+            return s.recording.run(args,valid)
+        if args['kind']=='session_log':
+            from diagnostics import Journal
+            if isinstance(s.record,Journal):return s.record.summary()+' '+self.access_summary()
+            return 'Stopped. No active local GlidePilot journal.'
+        if args['kind'] in chat_route.KINDS:
+            return self.chat.run(self,args,cancel,valid)
+        if args['kind']=='visual_type':
+            from visual_entry import enter_text
+            return enter_text(s,args,a,valid,same_patch,ax_context)
         if args['kind'] in ('navigate','scroll_run'):
             return navigation.run(self,args,cancel,deadline,valid)
         if args['kind']=='open_url':
@@ -264,10 +378,17 @@ class Controls:
         if ref and (not frame or (frame.target_pid,frame.window_id)!=(ref.pid,ref.wid)):
             return 'Bring that window forward with focus_window first.'
         if frame and front: app=frame.target_name
+        chat=bool(frame and s.visual and a.kind in ('type','key') and not host.WINDOWS
+                  and chat_route.chat_app(d,frame.target_pid,frame.target_name))
+        direct_chat=chat and getattr(s,'model_chat',False) is True
+        if chat and not direct_chat:
+            # A conversation is not identified by the foreground PID or window.
+            if a.kind=='type' or a.key not in ('escape','up','down','pageup','pagedown','home','end','cmd+f','cmd+c'):
+                return chat_route.ROUTE
         if s.visual and a.kind in ('type','key') and not global_key:
-            if not s.view or s.view.generation!=s.generation or not s.view.keyboard:
+            if keyboard_anchor is None and (not s.view or s.view.generation!=s.generation or not s.view.keyboard):
                 return 'No recent display frame. Observe the input destination first.'
-            if s.view.keyboard!=visual.focus(d):
+            if (keyboard_anchor or s.view.keyboard)!=visual.focus(d):
                 return 'Focus changed. Inspect the current destination before typing.'
         if frame:
             s.log('input.target',display_id=frame.display[0],kind=a.kind,
@@ -289,7 +410,34 @@ class Controls:
             category='global' if {'cmd','shift'}<=mods else 'shortcut' if len(mods)>1 else 'single'
             s.log('keyboard.route',kind=category)
         if not valid():return 'Cancelled.'
-        s.log('input.sending',kind=a.kind)
-        d.execute(a,frame,cancel)
+        from desktop import MacDesktop
+        if direct_chat:
+            from visual_entry import secure_input
+            if secure_input():return 'Secure input. Enter credentials yourself.'
+            self.chat.direct(s,frame.target_pid,a.kind)
+        if isinstance(d,MacDesktop) and s.visual and a.kind in ('type','key'):
+            from keyboard_sequence import editable
+            from visual_entry import secure_input
+            field=editable(d,frame.target_pid) if a.kind=='type' else None
+            if a.kind=='type' and field is None:
+                return 'Stopped. No verified editable field. No text sent.'
+            def recheck():
+                return (valid() and current()==frame and d.input_allowed(frame.target_pid) and
+                        (field is None or (not secure_input() and editable(d,frame.target_pid)==field)))
+            if not recheck():return 'Focus changed. Input stopped.'
+            s.log('input.sending',kind=a.kind)
+            if direct_chat and a.kind=='type' and chat_editor.codex(d,frame.target_pid):
+                # Electron may ignore multi-character text events.
+                from visual_entry import key_pair
+                for char in a.text:
+                    down,up=key_pair(d.q,char)
+                    if not recheck():return 'Stopped. Check for partial typing before continuing.'
+                    d.q.CGEventPostToPid(frame.target_pid,down)
+                    d.q.CGEventPostToPid(frame.target_pid,up)
+            else:
+                d.execute(a,frame,cancel,guard=recheck)
+        else:
+            s.log('input.sending',kind=a.kind)
+            d.execute(a,frame,cancel)
         s.log('input.sent',kind=a.kind)
         return 'Delivered '+a.kind+' to '+app+'. Check the updated display before claiming completion.'
