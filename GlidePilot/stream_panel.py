@@ -3,6 +3,7 @@ import asyncio, os, queue, threading, tkinter as tk
 from live_api import Call, LiveError, DEFAULT_LIMIT, clock_text, video_cost
 from live_desktop import DesktopSource, displays, refresh_audio, action_model
 import action_models
+import live_cost
 import quick_decisions
 import local_flags
 import reply_audio
@@ -89,11 +90,11 @@ class StreamPanel:
         self.model_buttons={}
         if not host.WINDOWS:
             self.intelligence_label=label(self.home,'Intelligence',13,LIGHT,True)
-            self.intelligence_label.place(x=PAD,y=176,width=100,height=35)
-            for i,model in enumerate(action_models.INTELLIGENCE):
+            self.intelligence_label.place(x=PAD,y=176,width=90,height=35)
+            for i,model in enumerate(action_models.MENU_CHOICES):
                 button=Button(self.home,action_models.short_name(model),lambda m=model:self.choose_model(m),
-                              78,35,style='secondary')
-                button.place(x=PAD+104+i*84,y=176)
+                              61,35,style='secondary')
+                button.place(x=PAD+94+i*65,y=176)
                 self.model_buttons[model]=button
 
         devices=tk.Canvas(self.home,bg=BG,highlightthickness=0,bd=0)
@@ -177,7 +178,7 @@ class StreamPanel:
         self.session_menu.add_separator()
         self.session_menu.add_command(label='Start Local Navigation',command=lambda:self.start(False,local=True))
         self.model_menu=tk.Menu(self.session_menu,tearoff=False)
-        choices={m:action_models.LABELS[m] for m in action_models.CHOICES}
+        choices={m:action_models.LABELS[m] for m in action_models.MENU_CHOICES}
         if self.backend.get() not in choices:choices[self.backend.get()]=self.backend.get()
         for model,name in choices.items():
             self.model_menu.add_radiobutton(label=name,value=model,variable=self.backend,command=self.choose_model)
@@ -211,6 +212,10 @@ class StreamPanel:
             self.start_btn.effect(w=236)
             self.demo_btn=Button(self.home,'Demo mode',self.toggle_demo,104,48,style='secondary')
             self.demo_btn.place(x=PAD+246,y=442)
+        if not host.WINDOWS:
+            self.spend_alert=tk.BooleanVar(value=local_flags.enabled(live_cost.ALERT_FILE))
+            self.session_menu.add_checkbutton(label=live_cost.ALERT_MENU,variable=self.spend_alert,
+                                              command=self.apply_spend_alert)
         self.session_menu.add_command(label='Mute microphone',command=self.toggle_mic,state='disabled')
         self.mute_index=self.session_menu.index('end')
         self.session_menu.add_command(label='All displays included',state='disabled')
@@ -750,7 +755,7 @@ class StreamPanel:
         if not host.WINDOWS:
             self.session_menu.entryconfigure(demo_panel.TEST,state='normal' if page is self.home and not self.stop else 'disabled')
             self.session_menu.entryconfigure(codex_test.MENU,state='normal' if page is self.home and not self.stop else 'disabled')
-            for item in (task_memory.MENU,conversation_recall.MENU,'Review task memory'):
+            for item in (live_cost.ALERT_MENU,task_memory.MENU,conversation_recall.MENU,'Review task memory'):
                 self.session_menu.entryconfigure(item,state='disabled' if self.stop or page is self.editor else 'normal')
             self.session_menu.entryconfigure(CHAT_MENU,state='disabled' if self.stop is not None else 'normal')
             self.session_menu.entryconfigure(quick_decisions.MENU,state='disabled' if self.stop is not None else 'normal')
@@ -809,11 +814,17 @@ class StreamPanel:
         except OSError:
             self.notice_text('Quick decisions changed for this launch only. Could not save preference.',True)
 
+    def apply_spend_alert(self):
+        try:local_flags.save(live_cost.ALERT_FILE,self.spend_alert.get())
+        except OSError:
+            self.spend_alert.set(local_flags.enabled(live_cost.ALERT_FILE))
+            self.notice_text('Could not save spending alert.',True)
+
     def choose_model(self,model=None):
         if self.stop is not None:return
         if model is not None:self.backend.set(model)
         model=self.backend.get()
-        if model in action_models.CHOICES:
+        if model in action_models.MENU_CHOICES:
             try:action_models.save(model)
             except OSError:
                 self.notice_text('Model selected for this session only. Could not save the preference.',True)
@@ -972,6 +983,7 @@ class StreamPanel:
             self.clock.configure(text='Connecting…')
             self.session_limit=27 if self.testing else (self.minutes.get()*60 or None)
             self.elapsed=self.session_limit is None
+            self.estimate_partial=None
             self.cost.configure(text='$0.00' if self.local else '≈$0.00')
             mode='Live control' if self.actions.get() else 'View only'
             if self.local: mode='On-device only'
@@ -1001,6 +1013,9 @@ class StreamPanel:
             text=' '.join(self.summary.split())
             if not self.testing and not self.warning:
                 text='Microphone muted.' if self.local else 'Muted · Video '+self.cost['text']+' + model and tools'
+                if getattr(self,'estimate_partial',None) is not None:
+                    text=('Muted · '+('Partial ' if self.estimate_partial else '')+
+                          'estimate '+self.cost['text']+' · Tools and Decisions extra')
             if len(text)>78: text=text[:75]+'…'
             if self.clip_result and not self.warning:
                 text='Clip saved in Movies/GlidePilot.' if self.clip_result.startswith('Verified') else 'Could not verify a saved clip.'
@@ -1121,7 +1136,9 @@ class StreamPanel:
                     self.source.speaker.enable(self.spoken.get())
                     log('speaker.setting',enabled=self.spoken.get())
                 self.source.action_model=self.backend.get()
-                if not host.WINDOWS:self.source.use_quick=self.quick.get() and not local
+                if not host.WINDOWS:
+                    self.source.use_quick=self.quick.get() and not local
+                    self.source.spend_alert=self.spend_alert.get()
                 self.source.custom_instructions=preferences
                 self.source.memory=memory
                 if memory is not None and local_flags.enabled(project_memory.SWITCH):
@@ -1195,12 +1212,21 @@ class StreamPanel:
             if k=='speaker_error' and self.source and self.source.speaker.request is None and self.spoken.get():
                 self.spoken.set(False)
                 self.apply_spoken(failed=True)
+            if k=='route':
+                self.details.configure(text=self.live_detail+' · '+v)
             if k=='model_fallback':
                 self.details.configure(text=self.live_detail+' · '+action_models.short_name(v))
             if k=='stats':
                 counts,seconds=v
                 self.clock.configure(text=clock_text(seconds,self.elapsed))
-                if not self.local:
+                if 'estimate' in counts and not self.local:
+                    self.estimate_partial=counts['partial']
+                    self.cost.configure(text=counts['estimate'])
+                    prefix='Partial' if counts['partial'] else 'Est.'
+                    note=prefix+' Live + reported models · Tools and Decisions extra'
+                    if counts['alert']:note='$2 alert · '+prefix+' total · Tools and Decisions extra'
+                    self.fees.configure(text=note,fg=WARN if counts['alert'] else MUTED)
+                elif not self.local:
                     self.cost.configure(text='≈'+video_cost(counts.get('video_seconds',0)))
             if k=='input': self.heard.configure(text=v.strip()[-106:])
             if k=='output': self.answer.configure(text=v.strip()[-145:])

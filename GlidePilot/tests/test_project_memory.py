@@ -44,6 +44,26 @@ class Projects(unittest.IsolatedAsyncioTestCase):
     async def tool(self, value, kind='project_note'):
         return await self.f.run_plan(step(kind, text=value))
 
+    async def test_one_round_trip_for_three_related_notes(self):
+        records = ['Kite|goal|flight|Fly the kite', 'Kite|decision|color|Blue', 'Kite|open|frame|Make frame']
+        result = await self.tool(' || '.join(records))
+        self.assertEqual(result['status'], 'observed')
+        self.assertEqual(len(self.read()), 3)
+        self.assertEqual(self.s.project_calls, 1)
+        await self.tool(' || '.join(records))
+        self.assertEqual(len(self.read()), 3)
+
+    async def test_invalid_batch_rolls_back_every_note(self):
+        first = 'Kite|open|frame|Make frame'
+        for other in ('Kite|decision|color|testcredential','Ball|goal|play|Ready',
+                      'Kite|done|frame|Ready', ' || '.join([first]*3)):
+            self.assertEqual((await self.tool(first+' || '+other))['status'],'blocked')
+            self.assertFalse(self.read())
+        valid = first+' || Kite|decision|color|Red'
+        result = self.p.request('project_note',valid,1,Mock(side_effect=[True,False])).result()
+        self.assertEqual(result[0],'cancelled')
+        self.assertFalse(self.read())
+
     def test_split_captions_and_voice_only_restart(self):
         self.s.actions = False
         self.s.record.set_detail(False)

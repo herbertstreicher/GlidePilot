@@ -42,7 +42,7 @@ def assemble(work,zig):
 PRIVATE_NAMES={
     'custom-instructions.txt','recent-tasks.json','conversation-search.txt','remember-tasks.txt',
     'project-memory.txt','project-read-only.txt',
-    'action-model.txt','detailed-logs.txt','model-chat.txt','quick-decisions-off.txt',
+    'action-model.txt','spend-alert.txt','detailed-logs.txt','model-chat.txt','quick-decisions-off.txt',
     'spoken-responses.txt','credentials.json','local.glidepilot.preferences.plist',
 }
 PRIVATE_EXTENSIONS={'.key','.log','.env','.jsonl','.pem','.p12','.pfx','.mobileprovision',

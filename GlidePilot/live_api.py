@@ -2,6 +2,8 @@
 import asyncio, json, math, time, urllib.request, urllib.error, re
 from diagnostics import Journal, recorder
 from intent import boundary
+from intelligence import Router
+from live_cost import Estimate, VIDEO_CENTS_PER_MINUTE
 from goal_context import cue
 from fractions import Fraction
 from aiortc import (RTCPeerConnection, RTCConfiguration, RTCSessionDescription,
@@ -91,7 +93,7 @@ class Track(MediaStreamTrack):
 DEFAULT_LIMIT = 5 * 60
 # https://developers.openai.com/api/docs/pricing#live-session-duration
 # GPT-Live-1.2 video includes audio. Neither model tokens nor tool fees are included.
-VIDEO_CENTS_PER_MINUTE = 7
+
 
 
 def video_cost(seconds):
@@ -126,6 +128,7 @@ class Call:
         self.channel=None
         self.deadline=0
         self.active_since=None
+        self.router=self.estimate=None
 
     def start_timer(self, now):
         # The same deadline protects input, file waits and the transport.
@@ -140,7 +143,10 @@ class Call:
     def report_clock(self, now):
         seconds = 0 if self.active_since is None else max(0, int(now-self.active_since))
         if isinstance(self.log,Journal):self.log.flush_words(idle=True)
-        self.report('stats',(dict(self.count,video_seconds=seconds),self.clock_seconds(now)))
+        stats=dict(self.count,video_seconds=seconds)
+        if self.estimate:
+            stats.update(self.estimate.stats(seconds))
+        self.report('stats',(stats,self.clock_seconds(now)))
 
     def fail(self,message):
         if not self.stop.is_set(): self.error=message
@@ -164,6 +170,7 @@ class Call:
                 self.report('closed',True)
                 return
             if self.stop.is_set(): return
+            if self.router and self.router.event(e,time.monotonic()):return
             if kind=='error' or kind=='session.error':
                 code=(e.get('error') or {}).get('code','')
                 detail={}
@@ -180,6 +187,7 @@ class Call:
                 self.ready=True
                 self.source.connected()
                 self.report('status','Streaming')
+                if self.router:self.report('route','Auto · Terra')
             elif self.ready and kind in ('session.input_transcript.delta','session.output_transcript.delta'):
                 who=kind.split('.')[1].split('_')[0]
                 speaker_changed=self.last_who!=who
@@ -213,6 +221,7 @@ class Call:
                         self.source.input_activity(now,halt=halt,new_turn=True)
                     else:
                         self.source.input_activity(now,halt=halt,continuation=continuation)
+                    if self.router:self.router.heard(self.source.input_turn,delta,now,halt)
                     route=getattr(self.source,'quick',None)
                     if route is not None:route.heard(e.get('event_id'),self.source.input_turn,halt)
                 projects=getattr(self.source,'projects',None)
@@ -257,6 +266,7 @@ class Call:
             elif self.ready and kind=='response.event':
                 # A late event can have a previously unseen response ID. Never
                 # attach a superseded worker's first tool call to the new task.
+                if self.estimate:self.estimate.observe(e['event'])
                 owner=e.get('delegation_id')
                 if owner and self.delegation_id and owner!=self.delegation_id:
                     self.log('delegation.stale',generation=getattr(self.source,'generation',0))
@@ -284,6 +294,10 @@ class Call:
         import action_models
         session=self.source.session()
         options=session.get('delegation',{}).get('responses',{})
+        if not action_models.host.WINDOWS and isinstance(getattr(self.source,'spend_alert',None),bool):
+            self.estimate=Estimate(self.log,self.source.spend_alert)
+            if options and getattr(self.source,'auto_route',False) is True:
+                self.router=Router(self)
         if options:
             self.log('model.selected',target=action_models.short_name(options.get('model')).lower())
         try:
@@ -364,6 +378,7 @@ class Call:
                 if now-last>=1:
                     last=now
                     self.report_clock(now)
+                if self.ready and self.router:self.router.poll(now)
                 await self.source.tick(self)
                 await asyncio.sleep(.04)
         finally:

@@ -2,10 +2,10 @@
 
 | Platform | Source in this checkout | Existing download |
 | --- | --- | --- |
-| Apple Silicon, macOS 14+ | [0.11.3 build 63](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
+| Apple Silicon, macOS 14+ | [0.11.3 build 64](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
 | Windows 11 x64 | [Windows preview, build 44](windows/README.md) · [Build and test](windows/BUILD.md) | [Preview 2](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-windows-preview.2) |
 
-For Demo mode, recording, project memory, task memory and conversation search, use the Mac build 63 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
+For Demo mode, recording, project memory, task memory and conversation search, use the Mac build 64 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
 
 **Control your desktop by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
 
@@ -19,7 +19,9 @@ We want to hear from people who rely on voice or alternative input every day. Te
 
 Good places to start include keyboard and VoiceOver access to **End & mute**, handling natural pauses without losing a task, and checking that an edit took effect across different display sizes. See [contribution ideas and test instructions](CONTRIBUTING.md).
 
-## Mac build 63 in this checkout
+## Mac build 64 in this checkout
+
+[Auto](GlidePilot/README.md#live-action-model) selects an action model locally as you speak. You can also keep one model for the whole session. An optional estimated $2 alert is available under **Session**.
 
 [Project memory](GlidePilot/README.md#project-memory) remembers ongoing work, decisions and blockers across Live sessions. Turn on **Remember recent tasks** and open **Settings → Memory → Projects**. Automatic updates can be paused independently. Live shares selected project notes with OpenAI.
 
@@ -55,7 +57,7 @@ This version can check initial click targets against recent frames and a new cap
 
 GlidePilot can run an ordered group of visible clicks, window focus and keystrokes from one model request. It checks the target at each step and sends the final view back. Control stays interruptible. When the model needs to inspect new information, it can request another turn.
 
-While muted, choose **Settings → Session length** for 5, 10 or 20 minutes, or No time limit. The timer estimates active video charges. Backend model and tool charges are separate. On Mac, choose GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra (default) under **Intelligence** on the muted panel or in **Session → Intelligence model**. GlidePilot remembers the selection locally. See the [model and billing guide](GlidePilot/README.md#live-action-model). The build 40 download below predates these changes.
+While muted, choose **Settings → Session length** for 5, 10 or 20 minutes, or No time limit. On Mac the timer estimates active video and reported action model usage. Tools and Decisions cost extra. Choose Auto, GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra (default) under **Intelligence** on the muted panel or in **Session → Intelligence model**. GlidePilot remembers the selection locally. See the [model and billing guide](GlidePilot/README.md#live-action-model). The build 40 download below predates these changes.
 
 ## Faster navigation in 0.11.3 build 40
 
@@ -72,7 +74,7 @@ Use **Start sharing** for open-ended work. Live can now group up to four navigat
 
 ## Download the Mac app
 
-These steps install the older build 40 archive. For build 63, use a checkout containing [the build 63 version file](GlidePilot/app_version.py) and follow the source instructions below.
+These steps install the older build 40 archive. For build 64, use a checkout containing [the build 64 version file](GlidePilot/app_version.py) and follow the source instructions below.
 
 1. Download **GlidePilot-0.11.3-build40-Apple-Silicon.zip** from [GitHub Releases](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-build40). Requires Apple Silicon and macOS 14 or later. No separate Python installation or build is needed.
 2. Unzip the archive and move the entire GlidePilot folder to Applications. Open **GlidePilot.app**. The app is signed locally and has no Apple notarization. If macOS blocks the launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only proceed if you trust the download.
@@ -81,7 +83,7 @@ These steps install the older build 40 archive. For build 63, use a checkout con
 
 ## Run from source
 
-Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime. From the repository root, confirm that `GlidePilot/app_version.py` contains `MAC_BUILD = 63` before following the build 63 guide.
+Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime. From the repository root, confirm that `GlidePilot/app_version.py` contains `MAC_BUILD = 64` before following the build 64 guide.
 
 ```sh
 python3.12 -c 'import tkinter'

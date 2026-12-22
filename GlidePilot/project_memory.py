@@ -28,6 +28,8 @@ LOOKUP = (' Use project tools alone with Frontmost and zero coordinates and delt
 WRITER = (' Automatically delegate project_note for important agreed goals, decisions, corrections '
           'and unfinished work, including conversations without desktop actions. Use existing project '
           'names and stable topics. For each note use Project | kind | topic | concise summary. '
+          'Combine up to three new notes for the same project in one call separated by " || " '
+          '(512 characters total). Skip unchanged notes. '
           'Kinds: goal, decision, open, blocked, done. Keep separate decisions and tasks on separate '
           'topics. Reuse the topic for corrections and for closing a task. Only mark done when the '
           'user explicitly says it is done. Do not infer decisions from a screen, a proposed plan, '
@@ -305,14 +307,15 @@ class Projects:
             self.error()
             return
         context = '\n' + CAUTION
-        if summary:
-            context += '\nSelected project notes [local time, project, state, topic, summary, source].\n'
-            context += summary + '\nEnd project notes.\n'
         worker = session['delegation'].get('responses')
         if worker is not None:
             context += LOOKUP
             if self.writable:
                 context += WRITER
+        if summary:
+            context += '\nSelected project notes [local time, project, state, topic, summary, source].\n'
+            context += summary + '\nEnd project notes.\n'
+        if worker is not None:
             worker['instructions'] += context
         session['instructions'] += context
 
@@ -369,12 +372,29 @@ class Projects:
                     elif self.active_turn != turn:
                         self.active = ''
                 elif action == 'project_note':
-                    fields = [p.strip() for p in value.split('|')]
-                    if len(fields) != 4 or fields[1] not in ('goal','decision','open','blocked','done'):
+                    # One transaction and one tool response for a related group.
+                    records = value.split(' || ')
+                    if len(value) > 512 or len(records) > 3:
                         raise ValueError
-                    project, kind, topic, note = fields
-                    put(db, project, kind, topic, note, 'model summary', self.secret)
+                    slots = set()
+                    first = None
+                    for entry in records:
+                        project, kind, topic, note = (p.strip() for p in entry.split('|'))
+                        if kind not in ('goal','decision','open','blocked','done'):
+                            raise ValueError
+                        if first is None:
+                            first = key(project)
+                        field = slot(kind, topic)
+                        if first != key(project) or field in slots:
+                            raise ValueError
+                        slots.add(field)
+                        put(db, project, kind, topic, note, 'model summary', self.secret)
+                    if current and not current():
+                        db.rollback()
+                        return 'cancelled', 'Project update interrupted.'
                     self.active, self.active_turn = project, turn
+                    if len(records) > 1:
+                        return 'observed', f'{len(records)} project notes saved locally. No desktop action performed.'
                     return 'observed', 'Project note saved locally. No desktop action performed.'
                 elif action == 'outcome':
                     note, status = value['note'], value['status']

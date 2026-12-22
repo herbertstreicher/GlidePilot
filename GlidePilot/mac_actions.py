@@ -88,7 +88,9 @@ def validate(a):
             if k!='chat_check' or not a['text'].strip() or not (0<a['x']<=1000 and 0<a['y']<=1000):raise ValueError
         if k in ('project_lookup','project_note'):
             if a['app']!='Frontmost' or len(a['text'])>(140 if k=='project_lookup' else 512):raise ValueError
-            if k=='project_note' and a['text'].count('|')!=3:raise ValueError
+            if k=='project_note':
+                entries=a['text'].split(' || ')
+                if len(entries)>3 or any(entry.count('|')!=3 for entry in entries):raise ValueError
         elif k in ('goal_check','recall_history'):
             if k=='recall_history' and not a['text'].strip():raise ValueError
             if a['app']!='Frontmost':raise ValueError

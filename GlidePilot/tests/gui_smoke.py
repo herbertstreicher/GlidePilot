@@ -81,7 +81,7 @@ def run():
         assert Probe().picture().size==(960,540)
         import tempfile, diagnostics, conversation_recall
         with tempfile.TemporaryDirectory() as tmp, patch.object(diagnostics,'DIRECTORY',Path(tmp)), \
-             patch('stream_panel.CHAT_SWITCH',Path(tmp)/'chat'), patch('conversation_recall.SWITCH',Path(tmp)/'search'),patch('task_memory.SWITCH',Path(tmp)/'remember'), patch('task_memory.FILE',Path(tmp)/'tasks.json'), patch('quick_decisions.DISABLED',Path(tmp)/'quick.txt'), patch('log_details.PREFERENCE',Path(tmp)/'detail.txt'), patch('reply_audio.PREFERENCE',Path(tmp)/'speech.txt'), patch('action_models.PREFERENCE',Path(tmp)/'model.txt'), patch.object(StreamPanel,"devices"), patch("stream_panel.timer_preference",return_value=5) as pref, patch("live_probe.run") as probe:
+             patch('live_cost.ALERT_FILE',Path(tmp)/'alert'), patch('stream_panel.CHAT_SWITCH',Path(tmp)/'chat'), patch('conversation_recall.SWITCH',Path(tmp)/'search'),patch('task_memory.SWITCH',Path(tmp)/'remember'), patch('task_memory.FILE',Path(tmp)/'tasks.json'), patch('quick_decisions.DISABLED',Path(tmp)/'quick.txt'), patch('log_details.PREFERENCE',Path(tmp)/'detail.txt'), patch('reply_audio.PREFERENCE',Path(tmp)/'speech.txt'), patch('action_models.PREFERENCE',Path(tmp)/'model.txt'), patch.object(StreamPanel,"devices"), patch("stream_panel.timer_preference",return_value=5) as pref, patch("live_probe.run") as probe:
             app.open_stream()
             app.stream.win.attributes("-alpha",0.0)
             root.update()
@@ -254,7 +254,7 @@ def run():
             panel.time_menu.invoke('20 min')
             assert panel.minutes.get()==20
             import action_models
-            for model in action_models.CHOICES:
+            for model in action_models.MENU_CHOICES:
                 panel.model_menu.invoke(action_models.LABELS[model])
                 assert panel.backend.get()==action_models.selected()==model
                 assert action_models.short_name(model) in panel.billing['text']
@@ -267,7 +267,12 @@ def run():
             root.update()
             assert panel.home.winfo_ismapped()
             if not quick_decisions.host.WINDOWS:
-                assert tuple(panel.model_buttons)==action_models.INTELLIGENCE
+                assert tuple(panel.model_buttons)==action_models.MENU_CHOICES
+                import live_cost,local_flags
+                assert not panel.spend_alert.get()
+                for expected in (True,False):
+                    panel.session_menu.invoke(live_cost.ALERT_MENU)
+                    assert panel.spend_alert.get()==local_flags.enabled(live_cost.ALERT_FILE)==expected
                 assert panel.intelligence_label.winfo_reqwidth()<=panel.intelligence_label.winfo_width()
                 for model,button in panel.model_buttons.items():
                     assert button.winfo_ismapped()
@@ -280,7 +285,7 @@ def run():
                     assert panel.billing.winfo_reqwidth()<=panel.billing.winfo_width()
                     assert button.style=='start' and sum(b.style=='start' for b in panel.model_buttons.values())==1
                     assert panel.stop is None and not panel.actions.get()
-                print('Muted panel Terra, Sol and Astra buttons, layout and persistence passed')
+                print('Muted panel Auto, Terra, Sol and Astra buttons, spending alert, layout and persistence passed')
             app.stream.key.delete(0,'end')
             app.stream.probe.invoke()
             assert 'no_key' in app.stream.log.path.read_text()
@@ -451,6 +456,18 @@ def run():
             assert panel.cost['text']=='≈$4.28'
             assert panel.cost.winfo_reqwidth()<=panel.cost.winfo_width()
             assert panel.clock.winfo_reqwidth()<=panel.clock.winfo_width()
+            if not quick_decisions.host.WINDOWS:
+                assert panel.session_menu.entrycget(live_cost.ALERT_MENU,'state')=='disabled'
+                panel.live_detail='Live control · No time limit'
+                panel.events.put(('route','Auto · Astra'))
+                for alert,needle in ((False,'Partial'),(True,'$2 alert')):
+                    panel.events.put(('stats',(dict(estimate='≈$5.27',partial=True,alert=alert),3671)))
+                    wait(lambda:needle in panel.fees['text'])
+                    assert panel.cost['text']=='≈$5.27' and not panel.stop.is_set()
+                    assert panel.fees.winfo_reqwidth()<=panel.fees.winfo_width()
+                    assert panel.details.winfo_reqwidth()<=panel.details.winfo_width()
+                    assert 'Auto · Astra' in panel.details['text']
+                print('Live model, partial estimate and nonblocking cost alert passed')
             print('Time presets, menu, estimated video cost and bounded probe passed')
             assert panel.stop_btn.winfo_ismapped() and not hasattr(panel,'review_row')
             assert panel.stop_btn.winfo_y()+panel.stop_btn.winfo_height()<=panel.live.winfo_height()

@@ -21,7 +21,7 @@ import goal_context
 from task_memory import PLAN_BUDGET
 import conversation_recall
 import host
-from action_models import (DEFAULT as DEFAULT_ACTION_MODEL, TERRA as VISUAL_ACTION_MODEL,
+from action_models import (AUTO, DEFAULT as DEFAULT_ACTION_MODEL, TERRA as VISUAL_ACTION_MODEL,
                            LABELS as ACTION_MODELS, selected as action_model)
 from custom_instructions import prompt as preference_prompt
 
@@ -365,7 +365,14 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
     control=deepcopy(MAC_TOOL)
     kinds=control['parameters']['properties']['actions']['items']['properties']['kind']['enum']
     kinds[:]=[k for k in kinds if k not in ('project_lookup','project_note')]
-    backend=dict(model=model or action_model(),tools=[control,DRAG_TOOL,FILE_TOOL,KEYBOARD_TOOL],
+    model=model or action_model()
+    if not host.WINDOWS:
+        live+=(" Answer conversational questions directly when no tool is needed. "
+               "Delegate a complete goal once, not each fragment of a spoken request. "
+               "Do not duplicate pending work or request notes already in context.")
+        operator+=(" Use the returned result view directly. Request a new observation only for "
+                   "missing, changed or stale evidence. Keep verification after writes and sends.")
+    backend=dict(model=VISUAL_ACTION_MODEL if model==AUTO else model,tools=[control,DRAG_TOOL,FILE_TOOL,KEYBOARD_TOOL],
                  parallel_tool_calls=False,instructions=operator+preferences)
     # Custom model overrides keep their own defaults. Do not request a premium tier.
     if backend['model'] in ACTION_MODELS:
@@ -396,6 +403,7 @@ class DesktopSource:
         self.first_input=False
         self.first_tool=False
         self.action_model=None
+        self.spend_alert=False
         self.quick=None
         self.use_quick=quick_decisions.enabled()
         self.custom_instructions=""
@@ -481,14 +489,17 @@ class DesktopSource:
 
     def session(self):
         self.quick=None
+        selected=self.action_model or action_model()
+        self.auto_route=(selected==AUTO and self.actions and not host.WINDOWS
+                         and getattr(self.driver,'platform',None)!='windows')
         if getattr(self.driver,'platform',None)=='windows':
             from winpilot.protocol import configure
-            session=configure(config(self.actions,self.action_model))
+            session=configure(config(self.actions,selected))
             preferences=preference_prompt(self.custom_instructions)
             session['instructions']+=preferences
             if self.actions:session['delegation']['responses']['instructions']+=preferences
         else:
-            session=config(self.actions,self.action_model,self.custom_instructions,model_chat=self.model_chat)
+            session=config(self.actions,selected,self.custom_instructions,model_chat=self.model_chat)
         if isinstance(self.did,DesktopMap):
             layout=(' The image contains all active displays in their physical arrangement. '
                     'Except for explicitly marked Detail crops, all coordinates, including window bounds [x,y,width,height], use 0–1000 over the entire image, '
@@ -513,17 +524,6 @@ class DesktopSource:
                   'was specified. Keep demo tasks there when possible. Never record without a request.')
             session['instructions']+=hint
             session['delegation']['responses']['instructions']+=hint
-        if self.memory is not None:
-            self.memory.configure(session)
-            if self.projects is not None:
-                self.projects.configure(session)
-                self.memory.on_saved=self.project_outcome
-        if self.actions and self.goal and self.memory and self.projects and not self.projects.failed:
-            tool=session['delegation']['responses']['tools'][0]
-            props=tool['parameters']['properties']['actions']['items']['properties']
-            props['kind']['enum'].append('project_lookup')
-            if self.projects.writable:
-                props['kind']['enum'].append('project_note')
         if self.goal and self.actions and self.memory is not None and self.search_history:
             recall=(' Only when the speaker asks to recall a prior conversation, plan or log, use recall_history '
                     'for missing context before asking them to repeat it. It searches previous local speech by '
@@ -536,6 +536,19 @@ class DesktopSource:
                     'have read every line. Use a second narrower query only if needed.')
             session['instructions']+=recall
             session['delegation']['responses']['instructions']+=recall
+        # Put invariant recall instructions before changing task/project notes
+        # so the model can reuse the common prefix between sessions.
+        if self.memory is not None:
+            self.memory.configure(session)
+            if self.projects is not None:
+                self.projects.configure(session)
+                self.memory.on_saved=self.project_outcome
+        if self.actions and self.goal and self.memory and self.projects and not self.projects.failed:
+            tool=session['delegation']['responses']['tools'][0]
+            props=tool['parameters']['properties']['actions']['items']['properties']
+            props['kind']['enum'].append('project_lookup')
+            if self.projects.writable:
+                props['kind']['enum'].append('project_note')
         return session
     def project_outcome(self,row):
         turn=self.input_turn
@@ -661,6 +674,7 @@ class DesktopSource:
         if self.last_delta is not None and now-self.last_delta<12:return
         if self.nudged_turn!=self.input_turn:
             if now-max(self.waiting_since,self.last_input)<12 or c.deadline-now<5:return
+            if getattr(c,'router',None):c.router.recovery(now)
             self.nudged_turn,self.nudged_at=self.input_turn,now
             self.log('delegation.nudge',generation=self.generation,
                      duration_ms=int((now-self.waiting_since)*1000))
@@ -821,7 +835,12 @@ class DesktopSource:
                     if view.crop:
                         outside=await asyncio.to_thread(visual.desktop_changed,previous,view)
                         if outside:basis+=' The wider screen changed. Use observe to see beyond the detail.'
-                if changed==0 and kind in ('observe','magnify') and self.last_view_kind==kind and not chat and settle_kind!='log_view' and outcome!='blocked':
+                # A new full observation can also match the image just returned
+                # by a successful action. Never elide the action's own image.
+                reuse=(self.last_view_kind==kind or
+                       (repeatable and kind==settle_kind=='observe' and self.last_view_kind
+                        and not view.crop and not route))
+                if changed==0 and kind in ('observe','magnify') and reuse and not chat and settle_kind!='log_view' and outcome!='blocked':
                     duplicate=await asyncio.to_thread(visual.same_view,previous,view)
         preview=None
         if route and route!='plan' and current():
@@ -1238,6 +1257,10 @@ class DesktopSource:
         detail={'message':result} if self.detailed() else {}
         self.log('action.result',seq=seq,result=outcome,reason=reason,duration_ms=int((time.monotonic()-start)*1000),**detail)
         if self.stop.is_set() or self.closed or gen!=self.generation or (not finish and not current()):return
+        if (not finish and current() and outcome in ('blocked','failed','error')
+                and kind not in ('project_note','project_lookup','recall_history','goal_check')
+                and getattr(c,'router',None)):
+            c.router.recovery(time.monotonic())
         if self.goal:
             self.goal.result(kind,outcome,finish)
         if self.memory is not None and kind:

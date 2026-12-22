@@ -1,6 +1,6 @@
-# GlidePilot 0.11.3 build 63 for macOS
+# GlidePilot 0.11.3 build 64 for macOS
 
-> [Run build 63 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 64 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
 ## Temporary microphone mute and goal continuity
 
@@ -52,7 +52,11 @@ Switching off discards queued speech. Microphone input, captions, desktop contro
 
 ### Live action model
 
-Before starting a session, choose **Terra**, **Sol** or **Astra** under **Intelligence** on the main panel or use **Session → Intelligence model**. The highlighted model plans and requests desktop actions in the next Live control session. The available choices are [GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.3 Astra](https://developers.openai.com/api/docs/models). Astra is the default. The choice is saved locally for the next launch. The three models use low reasoning effort, with no request for priority billing. View-only mode has no desktop action model. Project availability varies. The voice model remains GPT-Live-1.2. [Compare current API rates](https://developers.openai.com/api/docs/pricing).
+Before starting a session, choose **Auto**, **Terra**, **Sol** or **Astra** under **Intelligence** on the main panel or use **Session → Intelligence model**. A fixed selection applies throughout the next Live control session. The available choices are [GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.3 Astra](https://developers.openai.com/api/docs/models). Astra is the default. The choice is saved locally for the next launch. The three models use low reasoning effort, with no request for priority billing. View-only mode has no desktop action model. Project availability varies. The voice model remains GPT-Live-1.2. [Compare current API rates](https://developers.openai.com/api/docs/pricing).
+
+**Auto** starts with Terra for routine actions. English speech cues on this Mac suggest Sol for multi-step requests and Astra for complex work, blocked actions or a stalled delegation. The router has no extra model call. It sends only the model setting using [Live session updates](https://developers.openai.com/api/docs/guides/live-delegation). The panel shows the acknowledged selection. Work already underway can use the previous model. Short confirmations generally retain the current model. The router can misclassify a task. Choose a fixed model before sharing when you want predictable behavior.
+
+A missing or mismatched acknowledgment pauses switching. If Live reports an asynchronous validation failure for a switch, the app attempts to restore Terra once. There is no task replay. A failed correction can end sharing. Fresh observations can refer back to an identical image when the target and focus still match. Related project updates can use one transaction for up to three notes.
 
 The model may group up to six known keystrokes, optional text and a verified Return into one `mac_keyboard` call. GlidePilot rechecks the same window and permissions before each input, requires a nonsecure editable field for grouped typing, and withholds the final Return if the field does not match. Partial inputs may already have been delivered. The model receives the resulting view to decide what to do next. No local script interprets a caption as authorization for a Live action.
 
@@ -158,7 +162,9 @@ After a verified window focus or app activation, GlidePilot can send the focused
 
 Before starting a session, choose **Settings → Session length** or **Session → Session length**. Options are 5 minutes (default), 10 minutes, 20 minutes and No time limit. The choice is remembered, including a previous unlimited selection. The countdown starts when Live reports that the session has started. An unlimited session shows elapsed time. **End & mute** stops locally. A disconnect or service limit can still end the session. Paid API tests keep their separate 25- or 27-second limits.
 
-The dollar amount next to the timer estimates active video time at [$0.07 per minute including audio](https://developers.openai.com/api/docs/pricing#live-session-duration), prorated per whole second and rounded to US cents for display. Five, ten and twenty full minutes correspond to $0.35, $0.70 and $1.40. Both displays use a single video stream. The estimate excludes backend model, tool and account-specific charges. Check your API usage for billed totals.
+The dollar amount next to the timer estimates active video time at [$0.07 per minute including audio](https://developers.openai.com/api/docs/pricing#live-session-duration), prorated per whole second and rounded to US cents for display. Five, ten and twenty full minutes correspond to $0.35, $0.70 and $1.40. Both displays use a single video stream. The panel adds reported Terra, Sol and Astra usage to the video amount. The estimate counts cached reads, writes and output separately, using Standard short or long rates. It assumes 30-minute writes when the service supplies only an aggregate write count. A partial estimate can reflect outstanding responses, missing token details or an unrecognized model. Tools, Decisions, account adjustments and unreported usage can change your bill.
+
+While muted, enable **Session → Show alert at estimated $2 per session** for a visual warning. It starts off and never stops sharing. Use **End & mute** to disconnect. Check the API dashboard for billed totals. Local diagnostics include model changes and available token counts. Routing does not log caption text. The existing detailed logging switch still controls transcript logging.
 
 ### Bluetooth microphones
 
@@ -278,7 +284,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 63` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 64` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -419,7 +425,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 63 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 64 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

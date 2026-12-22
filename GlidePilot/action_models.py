@@ -12,8 +12,10 @@ TERRA='gpt-6.1-terra'
 LUNA='gpt-6-luna'
 DEFAULT=LUNA if host.WINDOWS else ASTRA
 INTELLIGENCE=(TERRA,SOL,ASTRA)
-LABELS={TERRA:'GPT-6.1 Terra',SOL:'GPT-6.2 Sol',ASTRA:'GPT-6.3 Astra',LUNA:'GPT-6 Luna'}
+AUTO='auto'
+LABELS={AUTO:'Auto',TERRA:'GPT-6.1 Terra',SOL:'GPT-6.2 Sol',ASTRA:'GPT-6.3 Astra',LUNA:'GPT-6 Luna'}
 CHOICES=(ASTRA,TERRA,LUNA) if host.WINDOWS else INTELLIGENCE
+MENU_CHOICES=CHOICES if host.WINDOWS else (AUTO,*CHOICES)
 PREFERENCE=host.DATA/'action-model.txt'
 
 
@@ -29,14 +31,14 @@ def selected():
         if not PREFERENCE.is_file() or PREFERENCE.is_symlink():return DEFAULT
         with PREFERENCE.open('r',encoding='ascii') as src:
             model=src.read(80).strip()
-            return model if model in CHOICES else DEFAULT
+            return model if model in MENU_CHOICES else DEFAULT
     except (OSError,UnicodeError):
         return DEFAULT
 
 
 def save(model):
     # Overrides can select experimental models but must never seed a preference.
-    if model not in CHOICES:raise ValueError('Unsupported menu model')
+    if model not in MENU_CHOICES:raise ValueError('Unsupported menu model')
     folder=PREFERENCE.parent
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w',dir=folder,encoding='ascii',delete=False) as tmp:
