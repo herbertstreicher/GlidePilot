@@ -296,9 +296,7 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
               "a find shortcut, query and submission when the expected field is known. Use one action "
               "when the next choice depends on the result. "
               ) if host.WINDOWS else (
-              "Group known inputs per mac_control. Recheck after any unknown state, dialog or navigation. "
-              "Only use visible targets. Keep observations and task statuses separate from unrelated actions. "
-              "Choose one action if the next depends on its result. "
+              "Only use visible targets. Separate statuses and observations from unrelated steps. "
               "For named controls prefer activate_control or search_field by unique app or @ref. Use inspect_controls for ambiguity, visual tools if unavailable. "
               )) +
               "A blocked action already returns a fresh view when available. If a search misses, use the "
@@ -311,34 +309,26 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
     if not host.WINDOWS:
         live+=goal_context.SHARED+goal_context.VOICE
         operator+=goal_context.SHARED+goal_context.OPERATOR
-        operator+=(' For explicit recording requests, observe first. For one window use record_window alone on the verified front '
-                   '@window. Only for an explicit entire-screen recording use record_display alone with app "Display N", '
-                   'where N is the exact display ID from the layout. Ask if unclear. Never switch scopes or use the system overlay. '
-                   'Both require local confirmation. Check recording_status before dependent work, stop_recording to save. '
-                   'For both status and stop use Frontmost. Never retry a declined recording or draft replacement. '
-                   'For current session diagnostics use session_log with Frontmost first. It reads local counters and the current '
-                   'file path even while writing. Pair session_log then observe if you also need a view. '
-                   'For an access or self test use session_log. Do not operate GlidePilot itself. Never infer '
-                   'global permission loss from one rejected target. Do not poll unchanged images repeatedly. '
-                   'Use an active @ref for mac_keyboard if multiple windows share an app name. '
-                   'Never copy a growing journal to inspect it. '
-                   'Codex can display as ChatGPT. Verify the intended window and thread. Chat actions override generic typing advice. '
-                   'For the current conversation stay in that thread. Inspect the visible thread title and newest message first. '
-                   'Use the exact visible title including middle dots ( · ), never substitute a hyphen. '
-                   'Suggestions may appear as grey text. Try chat_check and chat_draft even if a suggestion is visible. '
-                   'For each new message or request to send a prior draft, pair a fresh named chat_check with chat_draft '
-                   'using the exact requested text. Never send an older test instead. '
-                   'A click must be separate from chat_check and chat_draft. ')
+        operator+=(
+            ' For explicit recording requests observe first. Use record_window alone on verified front @window '
+            'or record_display alone only for an explicit entire screen ("Display N" with exact layout ID). '
+            'Ask if unclear. Require local confirmation. Never switch scope, use the overlay or retry a decline. '
+            'Check recording_status before dependent work. stop_recording saves. Both use Frontmost. '
+            'For current diagnostics or access checks use session_log Frontmost (local counters and path), '
+            'optionally then observe. Never copy a growing journal, operate GlidePilot or infer global permission loss '
+            'from a rejected target. Avoid polling unchanged views. Use active @ref for mac_keyboard with multiple windows. '
+            'Codex may appear as ChatGPT. Stay in the intended thread. Inspect exact title (including ·) and newest message. '
+            'Pair named chat_check and exact chat_draft even for grey suggestions or a prior draft. '
+            'Never send an older test. Click separately. ')
         if model_chat:
             live+=(' The action model controls Codex and ChatGPT directly. It may edit existing drafts without a local prompt '
                    'and use the visible send arrow or Return when asked to send. A draft alone is never a send request.')
-            operator+=('You control Codex and ChatGPT directly. Decide what to preserve or replace based on the user request. '
-                       'There is no replacement prompt. Prefer chat_check plus chat_draft for exact readback. '
-                       'Click the composer separately if needed. You can also use direct clicks, type, keyboard, visual_type '
-                       'and native controls. For a draft only, leave it unsent. When asked to send, verify the text and '
-                       'choose one submission method: chat_send (uses the native button or Return), a direct click on the '
-                       'visible send arrow, or key enter. If nothing was submitted, use the latest image to choose. '
-                       'If a submission may have happened, inspect the conversation without repeating it. ')
+            operator+=(
+                'Edit or replace Codex and ChatGPT drafts directly per user intent, without a prompt. '
+                'Prefer paired check and draft for exact readback. Direct click, type, keyboard, visual_type and native '
+                'controls are available. Leave drafts unsent unless asked. To send, verify text and choose one of '
+                'chat_send (button or Return), direct click on the visible send arrow or key enter. If clearly unsent inspect the latest image. '
+                'For uncertain delivery inspect without resending. ')
         else:
             operator+=('A conflicting draft can only be replaced via the local approval prompt. Never ask to select all or delete. '
                    'If focus is unclear or the editor is unlabeled, click once inside the visible message box on Screen. '
@@ -350,23 +340,17 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
                    'and the draft is correct, chat_send with the same ref and empty text. When already focused, '
                    'pair chat_check and chat_draft in one call. Always send in a separate call. '
                    'Never use keyboard, shortcuts, raw clicks or visual_type to send chat messages. ')
-        operator+=('Only claim sent after verified outgoing message evidence. Check for a reply separately with '
-                   'chat_check empty text on the pinned ref, then magnify the newest messages if needed. '
-                   'After a stale or changed view use the returned fresh image. At most two recovery attempts. '
-                   'Do not change threads, retry uncertain writes, or claim a response is absent from an old crop. '
-                   'Work in any app using its visible menus, shortcuts, tools and canvas. '
-                   'Use f1–f20, numpad0–numpad9, numpaddecimal, numpadenter and middle_click where appropriate. '
-                   'Use a fresh view before pointer actions. If a shortcut depends on hover, send point '
-                   'last in its call, verify the active window and pointer location, then send the key separately. '
-                   'For mac_drag use left and none by default. Use middle, right or a modifier for viewport gestures. '
-                   'A missing native text field does not mean a custom editor is unusable. '
-                   'For a custom input, first focus it by click or shortcut, then inspect the returned view. '
-                   'Only with visual evidence of text focus such as an active insertion caret or prompt, '
-                   'send visual_type alone with x,y on that focused editor in the latest Screen or Detail view. '
-                   'It types without clicking or submitting. Read the resulting image, check the actual text, '
-                   'then use a separate key action for Return only if warranted. Never guess focus or type secrets. '
-                   'Use at most 4096 printable characters per line. Prefer direct UI operation. '
-                   'Never use a command interpreter or run code as a shortcut without explicit user authorization.')
+        operator+=(
+            'Only claim sent with verified outgoing message evidence. Check replies separately via chat_check '
+            'empty text on the pinned ref, then magnify newest messages as needed. Never infer absence from an old crop. '
+            'Use the refreshed image after changes. At most two recovery attempts. Never change threads or repeat uncertain writes. '
+            'Use visible menus, shortcuts and canvases in any app. For hover-dependent keys end with point, verify active '
+            'window and location, then key separately. Use fresh views before pointer actions. '
+            'For custom fields missing native support, focus by click or shortcut, inspect the result and require a '
+            'visible caret or prompt. Send visual_type alone at the focused editor x,y on latest Screen or Detail. '
+            'It does not click or submit. Verify text before a separate Return if warranted. Never guess focus or type '
+            'secrets. Limit each line to 4096 printable characters. Prefer direct UI. Never run code or use a command '
+            'interpreter as a shortcut without explicit user authorization.')
     # Each session owns its schema. The probe and memory-off sessions expose no project tools.
     from copy import deepcopy
     control=deepcopy(MAC_TOOL)
@@ -379,8 +363,8 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
                "Do not duplicate pending work or request notes already in context. "
                "After finish_task report the result once. Never delegate again for the same "
                "completed request without fresh user input.")
-        # Fixed protocol reference belongs to the tool. Top-level Responses
-        # instructions on Sol and Astra follow the eligible cache prefix.
+        # Keep the protocol reference stable for prefix caching. Usage
+        # counters cannot attribute cache boundaries to individual fields.
         # Never put user preferences, screen data or memories in the schema.
         control['parameters']['properties']['actions']['description']=(
             "Use one call for known steps. Example focus_window @2, key cmd+f, key cmd+a, type query, key enter. "
@@ -398,8 +382,12 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
             "Use scroll_run once only for requested continuous scrolling. New speech stops it. "
             "Use mac_keyboard for known chords and text in one active app, including find, query and submit "
             "in one call with the unique app name and no initial observe.")
-        operator+=(" Use the returned result view directly. Verify writes and sends. "
-                   "Use a separate decision for hover-dependent keys. Do not repeat a finished task.")
+        # Keep invariant key names and gesture syntax with the tools.
+        # No personal data or session-specific text belongs in a schema.
+        control['parameters']['properties']['actions']['description']+=(
+            " Use f1–f20, numpad0–numpad9, numpaddecimal, numpadenter and middle_click as needed. "
+            "For mac_drag default to left and none. Use middle, right or a modifier for viewport gestures.")
+        operator+=" Do not repeat a finished task."
     backend=dict(model=VISUAL_ACTION_MODEL if model==AUTO else model,tools=[control,DRAG_TOOL,FILE_TOOL,KEYBOARD_TOOL],
                  parallel_tool_calls=False,instructions=operator+preferences)
     # Custom model overrides keep their own defaults. Do not request a premium tier.
@@ -424,6 +412,8 @@ class DesktopSource:
         self.waiting_since=None
         self.nudged_turn=None
         self.nudged_at=None
+        self.gap_since=None
+        self.gap_warned=False
         self.resumed_turn=None
         self.last_delta=None
         self.tool_turn=None
@@ -566,8 +556,12 @@ class DesktopSource:
             session['delegation']['responses']['instructions']+=recall
         # Put invariant recall instructions before changing task/project notes
         # so the model can reuse the common prefix between sessions.
+        worker=session['delegation'].get('responses')
+        base=len(worker['instructions']) if worker else 0
+        history_chars=0
         if self.memory is not None:
             self.memory.configure(session)
+            if worker:history_chars=len(worker['instructions'])-base
             if self.projects is not None:
                 self.projects.configure(session)
                 self.memory.on_saved=self.project_outcome
@@ -577,6 +571,11 @@ class DesktopSource:
             props['kind']['enum'].append('project_lookup')
             if self.projects.writable:
                 props['kind']['enum'].append('project_note')
+        if self.goal and worker:
+            size=len(worker['instructions'])
+            self.log('cost.context',instruction_chars=size,history_chars=history_chars,
+                     project_chars=size-base-history_chars,
+                     tool_chars=len(json.dumps(worker['tools'],ensure_ascii=False,separators=(',',':'))))
         return session
     def project_outcome(self,row):
         turn=self.input_turn
@@ -649,6 +648,7 @@ class DesktopSource:
         self.cancel_reason=None
         self.generation+=1
         self.delegated_at=time.monotonic()
+        self.gap_since=None
         self.last_delta=None
         self.waiting_since=None
         self.first_frames=self.recent_frames
@@ -691,19 +691,37 @@ class DesktopSource:
 
     def watch_delegation(self,c,now):
         """One context update per unanswered speech turn, never dispatch a tool."""
-        if (self.waiting_since is None or not self.goal or not self.actions or
+        if (not self.goal or not self.actions or
                 self.closed or self.stop.is_set() or self.cancel.is_set() or
-                self.first_tool or self.tool_turn==self.input_turn or self.pending or
+                self.pending or
                 self.action_lock.locked() or self.goal.signal in ('stop','mute','clip_end') or
                 not c.ready or c.closed or now>=c.deadline or
                 not c.channel or c.channel.readyState!='open'):
             return
         # The voice acknowledgement is not a result. Give the worker a chance
         # to answer and never start a parallel Responses call or replay a write.
+        if self.gap_since is not None:
+            # A tool may already have changed the desktop. No new worker,
+            # response.create, or second tool result while waiting for it.
+            idle=now-max(self.gap_since,self.last_delta or 0,self.last_input or 0)
+            if idle>=28:
+                self.gap_since=None
+                self.timed_out_turn=self.input_turn
+                self.cancel.set()
+                self.log('navigation.timeout',generation=self.generation,duration_ms=int(idle*1000))
+                self.report('status','Streaming')
+                self.report('blocked','No follow-up. Check the last action before continuing. Nothing was retried.')
+            elif idle>=8 and not self.gap_warned:
+                self.gap_warned=True
+                self.log('navigation.wait',generation=self.generation,duration_ms=int(idle*1000))
+                self.report('progress','Waiting for the next step · Speak to redirect or stop')
+            return
+        if self.waiting_since is None or self.first_tool or self.tool_turn==self.input_turn:return
         if self.last_delta is not None and now-self.last_delta<12:return
         if self.nudged_turn!=self.input_turn:
-            if now-max(self.waiting_since,self.last_input)<12 or c.deadline-now<5:return
-            if getattr(c,'router',None):c.router.recovery(now)
+            router=getattr(c,'router',None)
+            if now-max(self.waiting_since,self.last_input)<(8 if router else 12) or c.deadline-now<5:return
+            if router:router.recovery(now,'timeout')
             self.nudged_turn,self.nudged_at=self.input_turn,now
             self.log('delegation.nudge',generation=self.generation,
                      duration_ms=int((now-self.waiting_since)*1000))
@@ -752,6 +770,11 @@ class DesktopSource:
         c.send(event)
         c.send({'type':'response.create'})
         self.last_return=time.monotonic()
+        if (self.goal and self.first_tool and self.tool_turn==self.input_turn and
+                outcome!='cancelled' and not self.cancel.is_set()):
+            self.gap_since=self.last_return
+            self.gap_warned=False
+            self.last_delta=None
         detail={'output':log_details.tool_text(event)} if self.detailed() and not private else {}
         self.log('tool.returned',seq=seq,generation=self.generation,**detail)
 
@@ -1003,11 +1026,14 @@ class DesktopSource:
                 self.report('status','Streaming')
                 self.report('action','Action interrupted · Listening for your next request')
             return
-        if (gen==self.generation and self.waiting_since is not None and
+        if (gen==self.generation and (self.waiting_since is not None or self.gap_since is not None) and
                 event in ('response.output_text.delta','response.function_call_arguments.delta')
                 and e.get('delta')):
             self.last_delta=time.monotonic()
         if event!='response.output_item.done':return
+        if self.timed_out_turn is not None and self.timed_out_turn==self.input_turn and gen==self.generation:
+            self.log('delegation.stale',generation=gen)
+            return
         item=e.get('item',{})
         if gen==self.generation and not self.cancel.is_set():
             if item.get('type')=='function_call':
@@ -1016,6 +1042,7 @@ class DesktopSource:
             elif (item.get('type')=='message' and item.get('role')=='assistant'
                   and any(isinstance(p,dict) and (p.get('text') or p.get('refusal'))
                           for p in item.get('content') or [])):
+                self.gap_since=None
                 self.worker_progress('assistant')
         if (self.memory is not None and gen==self.generation and not self.cancel.is_set()
                 and item.get('type')=='message' and item.get('role')=='assistant'):
@@ -1049,6 +1076,7 @@ class DesktopSource:
             detail={}
         self.log('tool.received',seq=seq,tool=item['name'],generation=gen,**detail)
         if gen==self.generation and self.delegated_at is not None:
+            self.gap_since=None
             if not self.first_tool:
                 self.first_tool=True
                 self.log('navigation.first_tool',generation=gen,duration_ms=int((time.monotonic()-self.delegated_at)*1000))
@@ -1166,6 +1194,8 @@ class DesktopSource:
                     for a in args['actions']):
                 result='GlidePilot cannot control itself. Use session_log for its status and permissions.'
             outcome,reason='blocked','self_target' if result.startswith('GlidePilot cannot') else 'invalid_action'
+            if reason=='invalid_action' and self.goal:
+                result+=' No step ran. Correct the arguments, using empty text and zero for unused fields.'
         else:
             kind=args['kind']
             self.log('action.plan',seq=seq,kind=kind,generation=gen)
@@ -1319,7 +1349,7 @@ class DesktopSource:
         if (not finish and current() and outcome in ('blocked','failed','error')
                 and kind not in ('project_note','project_lookup','recall_history','goal_check')
                 and getattr(c,'router',None)):
-            c.router.recovery(time.monotonic())
+            c.router.recovery(time.monotonic(),reason)
         if self.goal:
             self.goal.result(kind,outcome,finish)
         if self.memory is not None and kind:

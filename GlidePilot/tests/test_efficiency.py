@@ -214,8 +214,9 @@ class Live(unittest.IsolatedAsyncioTestCase):
         await self.f.v.step('observe')
         self.f.send(click(),step('observe'),step('magnify',x=-1,y=500))
         await asyncio.gather(*list(self.c.work))
-        self.assertEqual(self.sent()[-3]['type'],'session.update')
-        self.assertEqual(self.c.router.desired,models.ASTRA)
+        self.assertEqual([m['type'] for m in self.sent()[-2:]],['response.item.create','response.create'])
+        self.assertFalse(any(m['type']=='session.update' for m in self.sent()))
+        self.assertEqual(self.c.router.desired,models.TERRA)
         self.assertIn('blocked',str(self.sent()[-2]['item']['output']))
         self.assertFalse(self.f.v.posts)
 

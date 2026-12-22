@@ -47,6 +47,7 @@ class Router:
         self.turn = None
         self.tail = ''
         self.recovering = False
+        self.failures = 0
         self.frozen = False
         self.serial = 0
         self.due = 0
@@ -60,6 +61,7 @@ class Router:
         if turn != self.turn:
             self.turn, self.tail, self.recovering = turn, '', False
             self.inherited = self.desired = self.current
+            self.failures = 0
         if halt:
             self.desired, self.tail = self.current, ''
             return
@@ -86,11 +88,22 @@ class Router:
             self.due = now + .4
         self.poll(now)
 
-    def recovery(self, now):
-        if not self.frozen:
-            self.recovering = True
-            self.desired, self.due = ASTRA, now
-            self.poll(now)
+    def recovery(self, now, reason):
+        # Count evidence from the current speech turn only. Never run a tool,
+        # repeat an input, or climb two levels on an unacknowledged switch.
+        if self.frozen or self.call.stop.is_set():
+            return
+        self.failures += 1
+        if self.pending or self.desired == ASTRA:
+            return
+        if (self.failures == 1 and reason in ('invalid_action', 'changed_pixels', 'stale_frame')
+                and self.current == self.desired == TERRA):
+            self.call.log('route.local', reason=reason)
+            return
+        self.recovering = True
+        self.desired = SOL if self.current == TERRA else ASTRA
+        self.due = now
+        self.poll(now)
 
     def update(self, model, now):
         self.serial += 1

@@ -131,13 +131,13 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sent()),2)
 
     def test_recovery_and_later_validation_failure_are_bounded(self):
-        self.r.recovery(time.monotonic())
-        self.acknowledge(ASTRA)
+        self.r.recovery(time.monotonic(),'timeout')
+        self.acknowledge(SOL)
         key = self.r.latest
         self.event('error',error=dict(code='responses_validation_failed',client_event_id=key))
         self.assertEqual(self.sent()[-1]['session']['delegation']['responses'],dict(model=TERRA))
         self.acknowledge(TERRA)
-        self.r.recovery(time.monotonic())
+        self.r.recovery(time.monotonic(),'timeout')
         self.assertTrue(self.r.frozen)
         self.assertEqual(len(self.sent()),2)
         self.assertFalse(self.c.stop.is_set())
@@ -146,9 +146,9 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sent()),2)
 
     def test_superseded_error_cannot_revert_or_close_newer_route(self):
-        self.r.recovery(1)
+        self.r.recovery(1,'timeout')
         old = self.r.latest
-        self.acknowledge(ASTRA)
+        self.acknowledge(SOL)
         self.r.heard(2,'yes please go ahead',2,False)
         self.r.poll(3)
         self.assertEqual(len(self.sent()),1)
@@ -174,8 +174,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.c.stop.is_set())
 
     def test_mismatched_ack_and_unrelated_error(self):
-        self.r.recovery(0)
-        self.acknowledge(SOL)
+        self.r.recovery(0,'timeout')
+        self.acknowledge(ASTRA)
         self.assertTrue(self.r.frozen)
         self.event('error',error=dict(code='server_error',client_event_id='other'))
         self.assertTrue(self.c.stop.is_set())
