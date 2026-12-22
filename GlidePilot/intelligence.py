@@ -9,12 +9,16 @@ COMPLEX = re.compile(
     r"refactor\w*|architect\w*|optimi[sz]\w*|analy[sz]\w*|research|audit|"
     r"compare|strateg\w*|root cause|why did|fix|failed|broken|still (?:can.t|won.t|doesn.t)|"
     r"merge|deploy|publish|delete|purchase|payment|permissions?|passwords?|security)\b", re.I)
+# Don't escalate on a conjunction or an arbitrary four-word caption. Wait
+# for a meaningful goal. Unknown short requests start on the routine model.
 MULTI = re.compile(
-    r"\b(then|and|after|before|across|review|draft|write|create|record\w*|remember|"
-    r"summar\w*|yesterday|check|verify|send|find|search|plan|explain)\b", re.I)
+    r"\b(review|draft|compose|write|create|record\w*|remember|summar\w*|"
+    r"yesterday|verify|send|plan|explain|organize|organise|translate|schedule|"
+    r"design|spreadsheet|formula|reconcile|across|multiple)\b", re.I)
+SEQUENCE = re.compile(r"\b(then|afterwards|before|after|followed by)\b", re.I)
 SIMPLE = re.compile(
     r"\b(open|switch|focus|scroll|click|press|type|paste|select|close|show|"
-    r"move|zoom|navigate|go to|bring up|launch|copy|expand|minimi[sz]e)\b", re.I)
+    r"move|zoom|navigate|go to|bring up|launch|copy|expand|search|check|find|read|point|play|minimi[sz]e)\b", re.I)
 FOLLOW = re.compile(
     r"^(?:yes|okay|ok|please|sure|go ahead|keep going|don.t stop|continue|resume|"
     r"proceed|do it|try again|carry on|that one|no|correct|thanks?|thank you)[ .,!]*$", re.I)
@@ -27,11 +31,12 @@ def classify(text):
         return None
     if COMPLEX.search(text) or len(text.split()) >= 45:
         return ASTRA
-    if MULTI.search(text) or len(text.split()) > 15:
+    if (MULTI.search(text) or SEQUENCE.search(text) or len(text.split()) > 15
+            or len(SIMPLE.findall(text)) >= 2):
         return SOL
     if SIMPLE.search(text):
         return TERRA
-    return SOL if len(text.split()) >= 4 else None
+    return TERRA if len(text.split()) >= 4 else None
 
 
 class Router:
@@ -47,24 +52,38 @@ class Router:
         self.due = 0
         self.latest = None
         self.repair = None
+        self.inherited = TERRA
 
     def heard(self, turn, delta, now, halt):
         if self.frozen:
             return
         if turn != self.turn:
             self.turn, self.tail, self.recovering = turn, '', False
-            self.desired = self.current
+            self.inherited = self.desired = self.current
         if halt:
             self.desired, self.tail = self.current, ''
             return
         self.tail = (self.tail + delta)[-1600:]
         model = classify(self.tail)
-        if self.recovering or model is None:
+        if self.recovering:
+            return
+        if model is None:
+            # In particular an unfinished "please go ahead with it" must
+            # not leave a speculative downgrade queued.
+            self.desired = self.inherited
+            return
+        # Keep a complex clarification on its existing worker until a
+        # concrete new command. Never bounce on every streaming fragment.
+        if (self.inherited != TERRA and model == TERRA and
+                not SIMPLE.search(self.tail) and cue(self.tail) == 'followup'):
+            self.desired = self.inherited
             return
         if model != self.desired:
             self.desired = model
             # Coalesce fragments without delaying a response or a tool result.
             self.due = now + (0 if model == ASTRA else .16)
+        if model == TERRA and self.inherited != TERRA and not SIMPLE.search(self.tail):
+            self.due = now + .4
         self.poll(now)
 
     def recovery(self, now):

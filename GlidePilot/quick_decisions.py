@@ -1,5 +1,6 @@
 """Read-only hints from GPT-Live's native Decisions trigger, alongside Responses."""
 import json
+import re
 import time
 
 import host
@@ -24,6 +25,22 @@ OPTIONS = {
 }
 
 
+# Local cues may corroborate a read-only hint. No command, permission or
+# target is ever derived here. Sensitive history and access checks stay
+# behind the original high-confidence gate.
+CUES = {
+    'composer': r'\b(composer|chat box|message box|draft|send a message)\b',
+    'latest_reply': r'\b(latest reply|newest reply|did .{1,24} reply)\b',
+    'fields': r'\b(text field|input field|editor|search box|search field)\b',
+    'buttons': r'\b(button|toggle|checkbox|switch on|switch off)\b',
+    'window_list': r'\b(switch to|window|bring .{1,32} to the front)\b',
+    'refresh': r'\b(look again|whole screen|refresh the view)\b',
+    'wait_change': r'\b(wait for|still loading|check progress)\b',
+    'continuity': r"\b(keep going|go ahead|don.t stop|why did you stop)\b",
+}
+CUES = {name: re.compile(pattern,re.I) for name,pattern in CUES.items()}
+
+
 def enabled():
     return not host.WINDOWS and not local_flags.enabled(DISABLED)
 
@@ -41,7 +58,7 @@ def trigger():
 
 
 class Route:
-    """A single-use hint. No transcript, image, key, or free-form result stored."""
+    """Single-use hint. Up to 96 caption characters in memory for cue matching only."""
     def __init__(self):
         self.event_id = self.turn = self.choice = None
         self.started = 0
@@ -49,7 +66,14 @@ class Route:
         self.choice_at = 0
         self.rejected = None
 
-    def heard(self, event_id, turn, halt):
+        self.tail = ''
+        self.evidence = {}
+        self.vote = None
+        self.score = None
+        self.method = None
+        self.latest = -1
+
+    def heard(self, event_id, turn, halt, delta=''):
         now=time.monotonic()
         # A trigger can finish just after another word arrives. Keep only a short
         # window of same-utterance IDs, and never carry an answer over a stop.
@@ -57,14 +81,25 @@ class Route:
             self.recent.clear()
             self.choice=None
             self.choice_at=0
+            self.tail=''
+            self.evidence.clear()
+            self.latest=-1
+            self.vote=None
         self.turn=turn
         self.started=now
         self.event_id=event_id if not halt and isinstance(event_id,str) and event_id else None
         if self.event_id:
             self.recent[self.event_id]=now
-            if len(self.recent)>12:self.recent.pop(next(iter(self.recent)))
+            self.tail=(self.tail+delta)[-96:]
+            hits=[k for k,pattern in CUES.items() if pattern.search(self.tail)]
+            self.evidence[self.event_id]=hits[0] if len(hits)==1 else None
+            if len(self.recent)>12:
+                old=next(iter(self.recent))
+                self.recent.pop(old)
+                self.evidence.pop(old,None)
 
     def receive(self, msg, turn):
+        self.score=self.method=None
         self.rejected='invalid_event'
         source=msg.get('source_event_id')
         if (not isinstance(source,str) or msg.get('delegation_id') is not None or not msg.get('trigger_id')
@@ -72,12 +107,13 @@ class Route:
         self.rejected='stale'
         if self.turn!=turn or source not in self.recent:return
         stamp=self.recent[source]
-        if stamp<self.choice_at or (source!=self.event_id and time.monotonic()-stamp>1.25):return
+        if stamp<self.latest or time.monotonic()-stamp>1.25:return
         self.rejected='invalid_event'
         event = msg.get('event')
         if not isinstance(event,dict) or event.get('type') not in ('decision.completed','decision.failed'):
             return
         self.recent.pop(source,None)
+        hint=self.evidence.pop(source,None)
         decision = event.get('decision')
         answers = decision.get('answers') if isinstance(decision,dict) else None
         if not isinstance(answers,list) or len(answers)!=1:return
@@ -85,14 +121,33 @@ class Route:
         if (not isinstance(answer,dict) or answer.get('name')!=NAME or answer.get('type')!='choice'
                 or not isinstance(answer.get('choice'),str) or answer['choice'] not in OPTIONS
                 or event['type']!='decision.completed'):return
-        # Native triggers may omit confidence. Even then hints can only augment an observation.
-        confidence = answer.get('confidence',1)
-        self.rejected='low_confidence'
-        if type(confidence) in (float,int) and .85<=confidence<=1:
-            self.choice_at=stamp
-            self.rejected=None
-            self.choice = answer['choice']
-            return self.choice
+        value=answer['choice']
+        confidence=answer.get('confidence')
+        if confidence is not None:
+            if type(confidence) not in (float,int) or not 0<=confidence<=1:
+                return
+            self.score=round(confidence*1000)
+        self.latest=stamp
+        previous,self.vote=self.vote,None
+        # Missing confidence is valid in the original trigger format.
+        if 'confidence' not in answer or (confidence is not None and confidence>=.85):
+            self.method='direct'
+        elif value in CUES and hint==value and (confidence is None or confidence>=.35):
+            self.method='corroborated'
+        elif value in CUES and confidence is not None and confidence>=.55:
+            self.vote=(value,stamp)
+            if previous and previous[0]==value and stamp-previous[1]<=1.25:
+                self.method='consensus'
+        if self.method is None:
+            self.rejected='low_confidence'
+            if self.choice!=value:
+                self.choice=None
+                self.choice_at=0
+            return
+        self.choice_at=stamp
+        self.rejected=None
+        self.choice=value
+        return value
 
     def for_view(self, turn, kind):
         # Use the first compatible result, including automatic post-action
@@ -105,7 +160,9 @@ class Route:
 
     def take(self, turn):
         if self.turn is None:return None
-        self.event_id = None
+        self.event_id = self.vote = None
+        self.tail=''
+        self.evidence.clear()
         self.recent.clear()
         original,self.turn = self.turn,None
         choice,self.choice = self.choice,None

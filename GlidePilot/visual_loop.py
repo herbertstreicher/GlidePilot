@@ -118,6 +118,22 @@ def changed_pixels(previous, current):
     return sum(ImageChops.difference(a,b).convert("L").histogram()[20:])
 
 
+def combined_event(identity, text, view):
+    """Keep Detail as the sole active view. Overview is context only."""
+    main = image_event(identity, text, view.render(), limit=39000)
+    if main:
+        overview = image_event(identity, '', view.pixels, limit=20000)
+        if overview:
+            content = main['item']['output']
+            content.append(dict(type='input_text', text=(
+                'Read-only overview from the same capture. The first image remains the active Detail. '
+                'Use its Detail coordinates, never coordinates relative to this overview.')))
+            content.append(overview['item']['output'][1])
+            if len(json.dumps(main)) <= MAX_MESSAGE:
+                return main
+    return image_event(identity, text, view.render())
+
+
 def selected_crop(scope,args,generation,previous):
     if args['kind']=='magnify':
         # Keep small type legible even on a very wide pair of displays.

@@ -1,6 +1,6 @@
-# GlidePilot 0.11.3 build 64 for macOS
+# GlidePilot 0.11.3 build 65 for macOS
 
-> [Run build 64 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 65 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
 ## Temporary microphone mute and goal continuity
 
@@ -54,9 +54,9 @@ Switching off discards queued speech. Microphone input, captions, desktop contro
 
 Before starting a session, choose **Auto**, **Terra**, **Sol** or **Astra** under **Intelligence** on the main panel or use **Session → Intelligence model**. A fixed selection applies throughout the next Live control session. The available choices are [GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.3 Astra](https://developers.openai.com/api/docs/models). Astra is the default. The choice is saved locally for the next launch. The three models use low reasoning effort, with no request for priority billing. View-only mode has no desktop action model. Project availability varies. The voice model remains GPT-Live-1.2. [Compare current API rates](https://developers.openai.com/api/docs/pricing).
 
-**Auto** starts with Terra for routine actions. English speech cues on this Mac suggest Sol for multi-step requests and Astra for complex work, blocked actions or a stalled delegation. The router has no extra model call. It sends only the model setting using [Live session updates](https://developers.openai.com/api/docs/guides/live-delegation). The panel shows the acknowledged selection. Work already underway can use the previous model. Short confirmations generally retain the current model. The router can misclassify a task. Choose a fixed model before sharing when you want predictable behavior.
+**Auto** starts with Terra for routine actions. English speech cues on this Mac suggest Sol for multi-step requests and Astra for complex work, blocked actions or a stalled delegation. The router has no extra model call. It sends only the model setting using [Live session updates](https://developers.openai.com/api/docs/guides/live-delegation). The panel shows the acknowledged selection. Work already underway can use the previous model. Short confirmations generally retain the current model. A short routine request or the word “and” alone no longer promotes a request to Sol. Explicit sequences, multiple operations and tasks such as drafting or reviewing can still select Sol. The router can misclassify a task. Choose a fixed model before sharing when you want predictable behavior.
 
-A missing or mismatched acknowledgment pauses switching. If Live reports an asynchronous validation failure for a switch, the app attempts to restore Terra once. There is no task replay. A failed correction can end sharing. Fresh observations can refer back to an identical image when the target and focus still match. Related project updates can use one transaction for up to three notes.
+A missing or mismatched acknowledgment pauses switching. If Live reports an asynchronous validation failure for a switch, the app attempts to restore Terra once. There is no task replay. A failed correction can end sharing. Fresh observations can refer back to an identical image when the target and focus still match. Related project updates can use one transaction for up to three notes. Repeated dates in task history are grouped without dropping notes. The app keeps fixed tool usage guidance in the tool schema to reduce repeated top-level instructions. See [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching).
 
 The model may group up to six known keystrokes, optional text and a verified Return into one `mac_keyboard` call. GlidePilot rechecks the same window and permissions before each input, requires a nonsecure editable field for grouped typing, and withholds the final Return if the field does not match. Partial inputs may already have been delivered. The model receives the resulting view to decide what to do next. No local script interprets a caption as authorization for a Live action.
 
@@ -106,7 +106,7 @@ A search creates no additional transcript archive. **Clear task memory** removes
 
 **Session → Quick decisions (Luna)** is on by default for live Mac control. Change it before starting a session. GPT-Live uses a [Decisions trigger](https://developers.openai.com/api/docs/guides/decisions-voice) on incoming speech transcripts while the selected action model (Astra by default) handles planning and tools. Decisions usage can incur extra API charges. View only, Test API and Local Navigation skip this feature.
 
-Luna chooses which information to include on a desktop observation or a result after an action. Choices include button and field labels, the active window reference, a message editor check, local session counters, access status and a close-up of a verified conversation. Luna can also select a fresh overview or wait briefly for a pending screen change. After three consecutive identical checks of the same area, GlidePilot ends that task and keeps listening. A choice cannot run a command, grant permission, type, send or declare success. The app never waits for a choice. If it arrives too late, normal observation continues. If OpenAI explicitly rejects the trigger during setup, GlidePilot retries once without it using the same action model.
+Luna chooses which information to include on a desktop observation or a result after an action. Choices include button and field labels, the active window reference, a message editor check, local session counters, access status and a close-up of a verified conversation. Luna can also select a fresh overview or wait briefly for a pending screen change. After three consecutive identical checks of the same area, GlidePilot ends that task and keeps listening. A hint with moderate confidence can assist a read-only observation when two recent distinct results agree or a matching speech cue supports it. Local log and permission hints retain the stricter check. To match cues, the app holds up to 96 recent caption characters in memory until the hint is consumed, replaced, stopped or the session ends. Diagnostic events record the decision method and confidence in thousandths when available. A choice cannot run a command, grant permission, type, send or declare success. The app never waits for a choice. If it arrives too late, normal observation continues. If OpenAI explicitly rejects the trigger during setup, GlidePilot retries once without it using the same action model.
 
 ### Mac chat and local diagnostics
 
@@ -146,6 +146,10 @@ If an active app exposes no editable field, GlidePilot may request its accessibi
 
 ### Ordered actions in build 42
 
+When both a desktop overview and a close-up are needed, the model can end one action list with observe followed by magnify. Both use one fresh capture. The first image remains the active Detail view for pointer coordinates. The read-only overview is omitted if it cannot fit. A hover with unchanged pixels can wait 160 ms for one additional local capture without moving the pointer again.
+
+On a successful finish_task, the app sends a brief completion notice to Live. Additional delegations for the same finished turn cannot replace that worker or repeat input. Fresh speech starts a new turn. A server response already initiated can still incur usage and is included when reported.
+
 The Live action model can send up to eight actions in one ordered `mac_control` request, including window focus, visible clicks across displays and keyboard entry. GlidePilot validates the whole list, runs it locally, checks cancellation and targets between steps and returns one result view. Coordinates stay tied to the image the model saw. A click followed by grouped typing must focus an editable field at the click location. When a check fails, earlier effects may remain. A fresh model decision is still required for an unseen target or an uncertain outcome.
 
 Standard logs include step categories and timing without key contents or field values. Look for `sequence.step`, `keyboard.sequence`, `input.sent` and `navigation.gap` to distinguish local actions from time spent waiting between requests.
@@ -164,7 +168,7 @@ Before starting a session, choose **Settings → Session length** or **Session �
 
 The dollar amount next to the timer estimates active video time at [$0.07 per minute including audio](https://developers.openai.com/api/docs/pricing#live-session-duration), prorated per whole second and rounded to US cents for display. Five, ten and twenty full minutes correspond to $0.35, $0.70 and $1.40. Both displays use a single video stream. The panel adds reported Terra, Sol and Astra usage to the video amount. The estimate counts cached reads, writes and output separately, using Standard short or long rates. It assumes 30-minute writes when the service supplies only an aggregate write count. A partial estimate can reflect outstanding responses, missing token details or an unrecognized model. Tools, Decisions, account adjustments and unreported usage can change your bill.
 
-While muted, enable **Session → Show alert at estimated $2 per session** for a visual warning. It starts off and never stops sharing. Use **End & mute** to disconnect. Check the API dashboard for billed totals. Local diagnostics include model changes and available token counts. Routing does not log caption text. The existing detailed logging switch still controls transcript logging.
+While muted, enable **Session → Show alert at estimated $2 per session** for a visual warning. It starts off and never stops sharing. Use **End & mute** to disconnect. Check the API dashboard for billed totals. Local diagnostics include model changes and available token counts. The ordinary_tokens field is reported input minus cache reads and writes. It is already included in the input total. Routing does not log caption text. The existing detailed logging switch still controls transcript logging.
 
 ### Bluetooth microphones
 
@@ -284,7 +288,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 64` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 65` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -425,7 +429,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 64 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 65 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

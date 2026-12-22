@@ -36,6 +36,7 @@ def price(model, usage):
     units = RATE[model] * (base * (2 if extended else 1) + output * (150 if extended else 100))
     return units, dict(input_tokens=total, output_tokens=output, cached_tokens=cached,
                        write_tokens=writes, long_writes=long_write,
+                       ordinary_tokens=total-cached-writes,
                        partial='cached_tokens' not in detail or bool(writes and not split))
 
 

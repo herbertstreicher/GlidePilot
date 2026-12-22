@@ -5,6 +5,7 @@ A coordinate stays bound to the image the model actually received, even when
 an earlier step changes the foreground window.
 """
 import time
+import host
 import visual_loop as visual
 from chat_route import KINDS as CHAT_KINDS
 from display_map import pointer
@@ -37,6 +38,13 @@ def parse(raw):
         validate(step)
     if len(steps) == 1:
         return steps[0]
+    # A paired overview and detail can share the post-action capture.
+    # Strip the redundant look only after validating the complete array.
+    overview = not host.WINDOWS and [s['kind'] for s in steps[-2:]] == ['observe','magnify']
+    if overview:
+        steps = steps[:-2] + steps[-1:]
+        if len(steps) == 1:
+            return dict(steps[0],overview=True)
     if [step['kind'] for step in steps]==['session_log','observe']:
         return dict(kind='log_view',log=steps[0],view=steps[1])
     # One round trip for validation and staging. Submission always requires
@@ -82,7 +90,10 @@ def parse(raw):
             continue
         groups.append((step,1))
         i += 1
-    return dict(kind='sequence', groups=groups, count=len(steps))
+    result = dict(kind='sequence', groups=groups, count=len(steps))
+    if overview:
+        result['overview'] = True
+    return result
 
 
 def target(source, view, step):

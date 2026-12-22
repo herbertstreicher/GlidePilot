@@ -129,6 +129,10 @@ class Call:
         self.deadline=0
         self.active_since=None
         self.router=self.estimate=None
+        self.closed_turn=None
+        self.extra_delegations={}
+        self.finish_notices=set()
+        self.steer_finish=False
 
     def start_timer(self, now):
         # The same deadline protects input, file waits and the transport.
@@ -159,6 +163,21 @@ class Call:
             self.log('channel.send_failed',reason='channel_closed')
             self.fail('Live channel disconnected.')
 
+    def task_finished(self,turn,generation):
+        """One non-speaking Live hint, never another backend response."""
+        if (self.estimate is None or turn==self.closed_turn or self.stop.is_set()
+                or not self.ready or not self.delegation_id or not turn):
+            return
+        self.closed_turn=turn
+        if not self.steer_finish:return
+        event_id='gp_finished_'+str(generation)
+        self.finish_notices.add(event_id)
+        self.log('delegation.finished',generation=generation)
+        self.send(dict(type='session.thinking.append',delegation_id=None,event_id=event_id,
+                       content='The worker has finished this request. Use its final report once. '
+                               'Do not delegate again just to confirm or repeat that report. '
+                               'Honor new speech and corrections immediately.'))
+
     def message(self,raw):
         try:
             e=json.loads(raw)
@@ -170,6 +189,15 @@ class Call:
                 self.report('closed',True)
                 return
             if self.stop.is_set(): return
+            if self.finish_notices and kind in ('session.thinking.appended','error'):
+                err=e.get('error') or {}
+                key=err.get('client_event_id') or e.get('client_event_id')
+                if key in self.finish_notices:
+                    self.finish_notices.discard(key)
+                    if kind=='error':
+                        self.steer_finish=False
+                        self.log('delegation.notice_error',reason='rejected')
+                    return
             if self.router and self.router.event(e,time.monotonic()):return
             if kind=='error' or kind=='session.error':
                 code=(e.get('error') or {}).get('code','')
@@ -223,7 +251,7 @@ class Call:
                         self.source.input_activity(now,halt=halt,continuation=continuation)
                     if self.router:self.router.heard(self.source.input_turn,delta,now,halt)
                     route=getattr(self.source,'quick',None)
-                    if route is not None:route.heard(e.get('event_id'),self.source.input_turn,halt)
+                    if route is not None:route.heard(e.get('event_id'),self.source.input_turn,halt,delta)
                 projects=getattr(self.source,'projects',None)
                 if projects is not None and getattr(self.source,'memory',None) is not None:
                     projects.caption(who,e['delta'],self.source.input_turn)
@@ -237,9 +265,10 @@ class Call:
                 if route is not None:
                     pick=route.receive(e,self.source.input_turn)
                     if isinstance(pick,str):
-                        self.log('decisions.received',kind=pick,duration_ms=int((time.monotonic()-route.choice_at)*1000))
+                        self.log('decisions.received',kind=pick,stage=route.method,
+                                 confidence_milli=route.score,duration_ms=int((time.monotonic()-route.choice_at)*1000))
                     elif route.rejected:
-                        self.log('decisions.ignored',reason=route.rejected)
+                        self.log('decisions.ignored',reason=route.rejected,confidence_milli=route.score)
             elif self.ready and kind=='session.delegation.created':
                 meta=e.get('delegation') or {}
                 # Decision events are advisory. They do not replace the active
@@ -251,6 +280,13 @@ class Call:
                 if delegation:
                     if delegation in self.seen_delegations:return
                     self.seen_delegations.add(delegation)
+                    # The service can initiate another delegation after a
+                    # completed task. Keep the existing owner and its final
+                    # answer. A new user turn is always eligible immediately.
+                    if self.closed_turn is not None and self.source.input_turn==self.closed_turn:
+                        self.extra_delegations[delegation]=self.closed_turn
+                        self.log('delegation.redundant',generation=self.source.generation)
+                        return
                 if (hasattr(self.source,'redundant_recovery') and
                         self.source.redundant_recovery() is True):
                     self.log('delegation.stale',generation=self.source.generation)
@@ -268,6 +304,16 @@ class Call:
                 # attach a superseded worker's first tool call to the new task.
                 if self.estimate:self.estimate.observe(e['event'])
                 owner=e.get('delegation_id')
+                if owner and owner in self.extra_delegations:
+                    # Usage was already counted. Acknowledge any pending tool
+                    # with a terminal result, never run it or adopt its worker.
+                    event=e['event']
+                    item=event.get('item') or {}
+                    if (event.get('type')=='response.output_item.done'
+                            and item.get('type')=='function_call'
+                            and self.source.input_turn==self.closed_turn==self.extra_delegations[owner]):
+                        self.source.dismiss_redundant(self,item)
+                    return
                 if owner and self.delegation_id and owner!=self.delegation_id:
                     self.log('delegation.stale',generation=getattr(self.source,'generation',0))
                     return
@@ -296,6 +342,7 @@ class Call:
         options=session.get('delegation',{}).get('responses',{})
         if not action_models.host.WINDOWS and isinstance(getattr(self.source,'spend_alert',None),bool):
             self.estimate=Estimate(self.log,self.source.spend_alert)
+            self.steer_finish=bool(options and getattr(self.source,'goal',None))
             if options and getattr(self.source,'auto_route',False) is True:
                 self.router=Router(self)
         if options:
