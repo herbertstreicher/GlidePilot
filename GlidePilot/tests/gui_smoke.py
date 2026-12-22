@@ -171,6 +171,37 @@ def run():
                 panel.session_menu.invoke(conversation_recall.MENU)
                 assert not panel.search_switch.on and not local_flags.enabled(conversation_recall.SWITCH)
                 assert panel.privacy.winfo_reqwidth()<=350
+                import project_memory as projects
+                from contextlib import ExitStack
+                with ExitStack() as stack:
+                    for flag,name in [('SWITCH','projects.txt'),('PAUSED','paused.txt'),('FILE','memory/test.sqlite3')]:
+                        stack.enter_context(patch.object(projects,flag,Path(tmp)/name))
+                    panel.projects_button.invoke()
+                    root.update()
+                    page=panel.projects_page
+                    assert page.frame.winfo_ismapped() and not page.enable.on
+                    assert page.hint.winfo_reqheight()<=page.hint.winfo_height()
+                    page.enable.invoke()
+                    assert page.enable.on and local_flags.enabled(projects.SWITCH)
+                    page.auto.invoke()
+                    assert not page.auto.on and local_flags.enabled(projects.PAUSED)
+                    page.auto.invoke()
+                    with projects.database() as db:
+                        projects.put(db,'Kite','open','sail','Check frame','model summary')
+                    page.refresh()
+                    assert 'Check frame' in page.detail.get('1.0','end')
+                    with patch('tkinter.simpledialog.askstring',return_value='Review fabric'):
+                        page.edit.invoke()
+                    assert 'Review fabric' in page.detail.get('1.0','end')
+                    with patch('tkinter.messagebox.askyesno',side_effect=[False,True]):
+                        page.change('forget')
+                        assert page.items
+                        page.change('forget')
+                        assert not page.items
+                    panel.escape()
+                    root.update()
+                    assert panel.history.winfo_ismapped()
+                    print('Project review, switches, editing, cancellation and forgetting passed')
                 task_memory.History(Mock()).finish('Blocked','Sample task')
                 panel.session_menu.invoke(task_memory.MENU)
                 assert not panel.remember.get() and not task_memory.enabled() and task_memory.load()

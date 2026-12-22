@@ -8,6 +8,8 @@ import local_flags
 import reply_audio
 import log_details
 import task_memory
+import project_memory
+from project_panel import ProjectPanel
 import conversation_recall
 import app_version
 import window_recording
@@ -130,12 +132,14 @@ class StreamPanel:
         self.rehearsing=False
         self.clip_name=None
         self.memory_error=''
+        self.projects_page=None
         self.history=None
         if not host.WINDOWS:
             self.remember=tk.BooleanVar(value=task_memory.enabled())
             self.search_history=tk.BooleanVar(value=local_flags.enabled(conversation_recall.SWITCH))
             self.history=tk.Frame(self.frame,bg=BG)
             self.memory_page()
+            self.projects_page=ProjectPanel(self)
             p=self.typing_page=tk.Frame(self.frame,bg=BG)
             label(p,'Test Codex typing',19,LIGHT,True).place(x=PAD,y=45)
             label(p,'Click inside an empty message box in Codex within 20 seconds. Leave the pointer there.',
@@ -323,8 +327,10 @@ class StreamPanel:
         scroll.pack(side='right',fill='y')
         field.pack(fill='both',expand=True)
         field.bind('<Tab>',lambda e:self.clear_button.focus_set() or 'break')
-        self.clear_button=Button(p,'Clear task memory',self.clear_memory,style='secondary')
+        self.clear_button=Button(p,'Clear task memory',self.clear_memory,195,style='secondary')
         self.clear_button.place(x=PAD,y=493)
+        self.projects_button=Button(p,'Projects',lambda:self.projects_page.open(),145,style='secondary')
+        self.projects_button.place(x=PAD+205,y=493)
 
     def render_memory(self):
         on=self.remember.get()
@@ -731,6 +737,8 @@ class StreamPanel:
             self.memory_text.configure(state='normal')
             self.memory_text.delete('1.0','end')
             self.memory_text.configure(state='disabled')
+        if self.projects_page is not None and self.page is self.projects_page.frame:
+            self.projects_page.hide()
         if self.page: self.page.place_forget()
         self.page=page
         page.place(x=0,y=0,relwidth=1,relheight=1)
@@ -768,6 +776,7 @@ class StreamPanel:
         if self.stop: self.end()
         elif self.typing_cancel:self.switch(self.home)
         elif self.page is self.editor: self.cancel_preferences()
+        elif self.projects_page is not None and self.page is self.projects_page.frame:self.review_memory()
         elif self.page is self.history:self.switch(self.settings)
         elif self.page is self.settings: self.switch(self.home)
     def hint(self):
@@ -1115,6 +1124,9 @@ class StreamPanel:
                 if not host.WINDOWS:self.source.use_quick=self.quick.get() and not local
                 self.source.custom_instructions=preferences
                 self.source.memory=memory
+                if memory is not None and local_flags.enabled(project_memory.SWITCH):
+                    self.source.projects=project_memory.Projects(report,key,
+                        writable=not local_flags.enabled(project_memory.PAUSED))
                 self.source.search_history=bool(memory and actions and self.search_history.get())
                 if actions and not host.WINDOWS and not local:
                     source=self.source

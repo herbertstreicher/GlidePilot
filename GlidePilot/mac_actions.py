@@ -22,7 +22,7 @@ from display_map import DesktopMap,stable,allows,bounds_for,pointer
 
 TASK_ENDS=('finish_task','task_blocked','stop_task','end_sharing')
 KINDS=(*TASK_ENDS,'navigate','scroll_run','magnify','open_url',*OPS,*semantic.KINDS,'raise_window','move_window','observe','reveal_app','open_app','click','double_click','right_click','scroll','point','type','key')
-if not host.WINDOWS: KINDS+=('visual_type','middle_click','session_log','goal_check','recall_history',*chat_route.KINDS,*RECORDING)
+if not host.WINDOWS: KINDS+=('visual_type','middle_click','session_log','goal_check','recall_history','project_lookup','project_note',*chat_route.KINDS,*RECORDING)
 LIVE_TEXT_LIMIT=1400 if host.WINDOWS else 4096
 PROPS={
     'kind':{'type':'string','enum':[k for k in KINDS if k not in ('zoom_window','raise_window')]},
@@ -82,11 +82,14 @@ def validate(a):
             if not re.fullmatch(r'Display [1-9][0-9]{0,9}',a['app']):raise ValueError
         elif a['app']!='Frontmost':raise ValueError
         return parse_action(json.dumps(dict(kind='observe',reason=a['reason'],risk=a['risk'])))
-    if k in (*chat_route.KINDS,'session_log','goal_check','recall_history'):
+    if k in (*chat_route.KINDS,'session_log','goal_check','recall_history','project_lookup','project_note'):
         if a['delta']:raise ValueError
         if a['x'] or a['y']:
             if k!='chat_check' or not a['text'].strip() or not (0<a['x']<=1000 and 0<a['y']<=1000):raise ValueError
-        if k in ('goal_check','recall_history'):
+        if k in ('project_lookup','project_note'):
+            if a['app']!='Frontmost' or len(a['text'])>(140 if k=='project_lookup' else 512):raise ValueError
+            if k=='project_note' and a['text'].count('|')!=3:raise ValueError
+        elif k in ('goal_check','recall_history'):
             if k=='recall_history' and not a['text'].strip():raise ValueError
             if a['app']!='Frontmost':raise ValueError
             if k=='recall_history' and len(a['text'])>140:raise ValueError

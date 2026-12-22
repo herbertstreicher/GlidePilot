@@ -25,6 +25,8 @@ credentials.json
 custom-instructions.txt
 recent-tasks.json
 remember-tasks.txt
+project-memory.txt
+project-read-only.txt
 conversation-search.txt
 action-model.txt
 detailed-logs.txt

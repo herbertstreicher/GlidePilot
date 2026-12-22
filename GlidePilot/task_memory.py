@@ -115,6 +115,7 @@ class History:
     def __init__(self, report):
         self.rows = load()
         self.report = report
+        self.on_saved = None
         self.failed = False
         self.reset()
 
@@ -236,6 +237,8 @@ class History:
         try:
             save(rows)
             self.rows=rows
+            if self.on_saved is not None:
+                self.on_saved(row)
         except OSError:
             self.failed = True
             self.report('memory_error', 'Could not save task memory. Check Settings.')

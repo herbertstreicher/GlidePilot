@@ -1,6 +1,6 @@
-# GlidePilot 0.11.3 build 62 for macOS
+# GlidePilot 0.11.3 build 63 for macOS
 
-> [Run build 62 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 63 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
 ## Temporary microphone mute and goal continuity
 
@@ -79,6 +79,16 @@ Before starting a session, open **Settings → Memory** or **Session → Review 
 With memory enabled, a Live session sends the saved summaries to OpenAI as historical context for the voice model and, when enabled, the action model. The Live action model can save an agreed plan with goal_check even if no desktop action follows. Up to eight recent plan notes have priority over repetitive activity. A plan can be updated by a later note. Compare timestamps and use the most recent correction. View-only sessions can recall them. Local Navigation and Test API skip memory. Reading the saved notes at startup needs no extra model request. A past report cannot authorize an action. Verify the current screen before continuing unfinished work.
 
 The local file `~/Library/Application Support/GlidePilot/recent-tasks.json` is private to your account and stored in plain text. Entries contain a timestamp, outcome and brief report or action categories. Chat actions use fixed summaries to distinguish drafts, uncertain sends and verified outgoing messages. Memory does not import journals, screenshots, full transcripts or raw tool payloads. Model summaries can contain private details or mistakes. Review them before sharing.
+
+### Project memory
+
+Before starting Live, enable **Remember recent tasks** and open **Settings → Memory → Projects**. **Use project memory** is off by default. With it on, Live includes selected project notes in context for the voice model and any desktop action model. Turn **Remember automatically** off for read-only project recall. Turn **Use project memory** off to stop sharing or saving project notes. Turning off task memory also stops both. Local Navigation and API tests skip project memory.
+
+For example, say “For the Blue Kite project, our goal is to fly on Saturday. We decided to use silk.” Then say “Next step is to sew the sail.” In a new session ask “What’s left for Blue Kite?” A local background worker recognizes some explicit English goals, decisions and next steps in speech, including in view-only sessions. Short phrases may be stored verbatim. With control enabled, Live is also instructed to summarize important free-form discussions automatically using project_note. It can look up older projects with project_lookup. Both tools run alone, with up to five combined calls per speech turn. These calls can consume Live tokens. No separate paid extraction service is started. Detailed logging is optional.
+
+Each record has a local timestamp, project, category, topic, summary of up to 320 characters and source. New decisions on the same project and topic supersede earlier ones. Open, blocked and done share a task topic. A reported outcome does not close a task automatically. Model summaries and speech recognition can be wrong, omit a detail, or assign different names to the same project. Check important decisions before acting. No note authorizes a desktop action.
+
+Project memory has no 50-entry limit or automatic expiry. Live uses a selection of up to 3,200 characters at startup and per lookup. Retrieval uses project names, words, category and recency. It can miss older work. Historical journals and existing task lists are never bulk imported. Project notes may contain sensitive information even after filtering. They are stored unencrypted in a private SQLite file at `~/Library/Application Support/GlidePilot/Memory/projects.sqlite3`. Review notes and their sources, edit a summary, delete a note, forget a project or clear the project database while sharing is off. Deletion includes superseded versions. Separate task memory, logs and custom instructions may still contain related information. Clear those separately if needed.
 
 ### Search past conversations
 
@@ -268,7 +278,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 62` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 63` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -409,7 +419,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 62 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 63 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

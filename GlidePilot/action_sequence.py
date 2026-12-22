@@ -51,7 +51,7 @@ def parse(raw):
     while i < len(steps):
         step = steps[i]
         kind = step['kind']
-        if kind in ('visual_type','session_log','goal_check','recall_history',*CHAT_KINDS,*RECORDING) or kind in TASK_ENDS or (kind in LOOK + LAST and i != len(steps)-1):
+        if kind in ('visual_type','session_log','goal_check','recall_history','project_lookup','project_note',*CHAT_KINDS,*RECORDING) or kind in TASK_ENDS or (kind in LOOK + LAST and i != len(steps)-1):
             raise ValueError
         if kind == 'open_app' and i != 0:
             raise ValueError

@@ -215,6 +215,9 @@ class Call:
                         self.source.input_activity(now,halt=halt,continuation=continuation)
                     route=getattr(self.source,'quick',None)
                     if route is not None:route.heard(e.get('event_id'),self.source.input_turn,halt)
+                projects=getattr(self.source,'projects',None)
+                if projects is not None and getattr(self.source,'memory',None) is not None:
+                    projects.caption(who,e['delta'],self.source.input_turn)
                 if isinstance(self.log,Journal):self.log.transcript(who,e['delta'])
                 self.chars[who]+=len(e['delta'])
                 self.transcripts[who]=(self.transcripts[who]+e['delta'])[-1800:]

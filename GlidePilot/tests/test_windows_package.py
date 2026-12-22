@@ -14,7 +14,7 @@ spec.loader.exec_module(package)
 class ArchivePrivacy(unittest.TestCase):
     def test_local_state_and_media(self):
         with tempfile.TemporaryDirectory() as folder:
-            for name in ('recent-tasks.json','custom-instructions.txt','DETAILED-LOGS.TXT',
+            for name in ('project-memory.txt','project-read-only.txt','projects.sqlite3','recent-tasks.json','custom-instructions.txt','DETAILED-LOGS.TXT',
                          '.env.local','demo.MP4','session.jsonl','GlidePilot-audit-01.json',
                          'identity.P12','cache.sqlite-wal','key.pem'):
                 with self.subTest(name=name),self.assertRaises(ValueError):

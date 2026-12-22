@@ -100,7 +100,7 @@ EVENTS.update({'history.search','delegation.ignored','delegation.nudge','delegat
 COUNTERS.update({'pending_tools','shortened','saved'})
 SOURCES.update({'conversation_recall','demo_panel'})
 EVENTS.update({'demo.enabled','demo.restored','demo.error'})
-TAGS.update({'recall_history','goal_check','reaffirm','followup','clarify','continuity'})
+TAGS.update({'project_note','project_lookup','recall_history','goal_check','reaffirm','followup','clarify','continuity'})
 ERRORS={
     'Another window covers the click. Bring the target to the front.':'covered',
     'Permission to control this app is missing.':'permission_denied',

@@ -360,7 +360,12 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
                    'then use a separate key action for Return only if warranted. Never guess focus or type secrets. '
                    'Use at most 4096 printable characters per line. Prefer direct UI operation. '
                    'Never use a command interpreter or run code as a shortcut without explicit user authorization.')
-    backend=dict(model=model or action_model(),tools=[MAC_TOOL,DRAG_TOOL,FILE_TOOL,KEYBOARD_TOOL],
+    # Each session owns its schema. The probe and memory-off sessions expose no project tools.
+    from copy import deepcopy
+    control=deepcopy(MAC_TOOL)
+    kinds=control['parameters']['properties']['actions']['items']['properties']['kind']['enum']
+    kinds[:]=[k for k in kinds if k not in ('project_lookup','project_note')]
+    backend=dict(model=model or action_model(),tools=[control,DRAG_TOOL,FILE_TOOL,KEYBOARD_TOOL],
                  parallel_tool_calls=False,instructions=operator+preferences)
     # Custom model overrides keep their own defaults. Do not request a premium tier.
     if backend['model'] in ACTION_MODELS:
@@ -395,6 +400,10 @@ class DesktopSource:
         self.use_quick=quick_decisions.enabled()
         self.custom_instructions=""
         self.memory=None
+        self.projects=None
+        self.project_turn=None
+        self.project_calls=0
+        self.task_turn=None
         self.search_history=False
         self.demo_display=None
         self.recall_turn=None
@@ -504,7 +513,17 @@ class DesktopSource:
                   'was specified. Keep demo tasks there when possible. Never record without a request.')
             session['instructions']+=hint
             session['delegation']['responses']['instructions']+=hint
-        if self.memory is not None:self.memory.configure(session)
+        if self.memory is not None:
+            self.memory.configure(session)
+            if self.projects is not None:
+                self.projects.configure(session)
+                self.memory.on_saved=self.project_outcome
+        if self.actions and self.goal and self.memory and self.projects and not self.projects.failed:
+            tool=session['delegation']['responses']['tools'][0]
+            props=tool['parameters']['properties']['actions']['items']['properties']
+            props['kind']['enum'].append('project_lookup')
+            if self.projects.writable:
+                props['kind']['enum'].append('project_note')
         if self.goal and self.actions and self.memory is not None and self.search_history:
             recall=(' Only when the speaker asks to recall a prior conversation, plan or log, use recall_history '
                     'for missing context before asking them to repeat it. It searches previous local speech by '
@@ -518,6 +537,25 @@ class DesktopSource:
             session['instructions']+=recall
             session['delegation']['responses']['instructions']+=recall
         return session
+    def project_outcome(self,row):
+        turn=self.input_turn
+        if not row['note'].startswith('Plan · ') and self.task_turn is not None:
+            turn,self.task_turn=self.task_turn,None
+        self.projects.outcome(row,turn)
+
+    async def project_request(self,kind,text,current):
+        if not self.projects or self.memory is None or not self.goal:
+            return 'blocked','Project memory unavailable. Check Settings → Memory → Projects.'
+        if self.project_turn!=self.input_turn:
+            self.project_turn,self.project_calls=self.input_turn,0
+        if self.project_calls>=5:
+            return 'blocked','Project note limit reached. Do not poll.'
+        self.project_calls+=1
+        if kind=='project_note' and self.goal.signal in ('stop','mute','clip_end'):
+            return 'blocked','Do not update projects while stopping.'
+        request=self.projects.request(kind,text,self.input_turn,current)
+        return await asyncio.wrap_future(request)
+
     def picture(self):
         rows=None
         if self.visual:
@@ -931,6 +969,8 @@ class DesktopSource:
         self.calls.add(identity)
         seq=len(self.calls)
         detail={'arguments':item.get('arguments')} if self.detailed() else {}
+        if 'project_' in str(item.get('arguments','')):
+            detail={}
         self.log('tool.received',seq=seq,tool=item['name'],generation=gen,**detail)
         if gen==self.generation and self.delegated_at is not None:
             if not self.first_tool:
@@ -1051,9 +1091,11 @@ class DesktopSource:
         else:
             kind=args['kind']
             self.log('action.plan',seq=seq,kind=kind,generation=gen)
-            if kind in ('goal_check','recall_history'):
+            if kind in ('goal_check','recall_history','project_lookup','project_note'):
                 # No desktop input or capture. Never copy retrieved speech into another journal.
-                if kind=='recall_history':
+                if kind in ('project_note','project_lookup'):
+                    outcome,result=await self.project_request(kind,args['text'],current)
+                elif kind=='recall_history':
                     outcome,result=await self.recall(args['text'],current)
                 elif self.goal:
                     secret=self.record.secret if isinstance(self.record,Journal) else ''
@@ -1075,7 +1117,7 @@ class DesktopSource:
                 self.pending.pop(item['call_id'],None)
                 self.log('action.result',seq=seq,result=outcome,reason='ok' if outcome=='observed' else 'unavailable',
                          duration_ms=int((time.monotonic()-start)*1000))
-                self.return_tool(c,item['call_id'],seq,outcome,result,private=kind=='recall_history')
+                self.return_tool(c,item['call_id'],seq,outcome,result,private=kind!='goal_check')
                 return
             chat=getattr(self.controls,'chat',None)
             if (kind=='finish_task' and chat is not None and chat.unconfirmed(self.input_turn) is True):
@@ -1111,6 +1153,7 @@ class DesktopSource:
                     if target.startswith('@'):
                         target=next((w.name for w in self.controls.windows.active.values() if w.ref==target),'')
                     if target in ('Frontmost','Screen','Detail'):target=''
+                    self.task_turn=self.input_turn
                     self.memory.begin(kind,target)
                 self.report('progress',PROGRESS.get(kind,'Working…'))
                 samples,self.first_frames=self.first_frames,()
@@ -1210,6 +1253,7 @@ class DesktopSource:
                                 self.memory.chat=explanation
                                 break
             if finish:
+                self.task_turn=self.input_turn
                 status='Reported complete' if outcome=='completed' else 'Blocked'
                 note=args['text'] if kind in ('finish_task','task_blocked') else ''
                 self.memory.finish(status,note,self.record.secret if isinstance(self.record,Journal) else '')
@@ -1232,6 +1276,10 @@ class DesktopSource:
         self.goal=None
         if self.recording is not None:self.recording.finish()
         if self.memory is not None:self.memory.finish()
+        if self.projects is not None:
+            if self.memory is not None:self.memory.on_saved=None
+            self.projects.close()
+            self.projects=None
         self.quick=None
         self.speaker.enable(False)
         self.speaker.close()
