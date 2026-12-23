@@ -1,6 +1,12 @@
-# GlidePilot 0.11.3 build 68 for macOS
+# GlidePilot 0.11.3 build 69 for macOS
 
-> [Run build 68 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 69 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+
+## Mac action efficiency
+
+Build 69 checks focus and reads back typed text before a combined Tab action. A control action or navigation step can include a final overview or detail request. Invalid combinations execute no input. A repeat of the same invalid plan among the last 12 failures without progress ends that attempt. Speak again to continue.
+
+GlidePilot scans for changes before shortening repeated window lists or omitting an identical overview during read-only zoom. New workers get fresh context. Shared instructions precede variable notes to make prompt caching easier. The service controls cache hits and conversation history. In diagnostic usage events, `worker` identifies a delegation by session-local number (zero means unknown). Check actual cached tokens, spend and latency during comparable Live sessions.
 
 ## Temporary microphone mute and goal continuity
 
@@ -292,7 +298,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 68` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 69` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -433,7 +439,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 68 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 69 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

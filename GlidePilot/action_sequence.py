@@ -18,9 +18,28 @@ LIMIT = 8
 LOOK = ('observe', 'magnify')
 FOCUS = ('open_app', 'focus_window')
 KEYS = ('key', 'type')
+# These actions can return their own evidence with one optional final view.
+WITH_LOOK = ('activate_control','search_field','inspect_controls','navigate','scroll_run')
 CLICK = ('click', 'double_click')
 LAST = ('search_field','activate_control','inspect_controls','open_url','navigate',
         'scroll_run','move_window','close_window','minimize_window','reveal_app')
+
+
+def correction(raw):
+    """Describe a structural error without echoing the user's data."""
+    steps=raw.get('actions') if isinstance(raw,dict) else None
+    if isinstance(steps,list) and all(isinstance(a,dict) for a in steps):
+        kinds=[a.get('kind') for a in steps]
+        if len(kinds)>1 and kinds[0]=='observe':
+            return 'Use observe alone before input, or act on a current view without a leading observe.'
+        for i,kind in enumerate(kinds[:-1]):
+            if kind in WITH_LOOK:
+                return 'End after the control or navigation action. Only a final observe or magnify may follow.'
+            if kind=='type':
+                return 'After type use only one plain key tab or enter. Split other shortcuts into another call.'
+        if any(k in TASK_ENDS for k in kinds if isinstance(k,str)):
+            return 'Task status must be the only step.'
+    return 'Check the tool schema and use empty text and zero for unused fields.'
 
 
 def parse(raw):
@@ -67,8 +86,12 @@ def parse(raw):
     while i < len(steps):
         step = steps[i]
         kind = step['kind']
-        if kind in ('visual_type','session_log','goal_check','recall_history','project_lookup','project_note',*CHAT_KINDS,*RECORDING) or kind in TASK_ENDS or (kind in LOOK + LAST and i != len(steps)-1):
+        if kind in ('visual_type','session_log','goal_check','recall_history','project_lookup','project_note',*CHAT_KINDS,*RECORDING) or kind in TASK_ENDS:
             raise ValueError
+        if kind in LOOK + LAST and i != len(steps)-1:
+            if (host.WINDOWS or kind not in WITH_LOOK or i!=len(steps)-2
+                    or steps[-1]['kind'] not in LOOK):
+                raise ValueError
         if kind == 'open_app' and i != 0:
             raise ValueError
         if kind in visual.POINTERS and step['app'] not in ('Screen','Detail'):
@@ -84,17 +107,24 @@ def parse(raw):
             app = next(iter(targets), 'Frontmost')
             chords = []
             text = ''
-            submit = False
+            tail = None
             for k in group:
                 if text:
-                    if k['kind'] != 'key' or key_name(k['text']) != 'enter' or submit:
+                    if k['kind'] != 'key' or tail is not None:
                         raise ValueError
-                    submit = True
+                    tail = key_name(k['text'])
+                    if tail!='enter' and (host.WINDOWS or tail!='tab'):
+                        raise ValueError
                 elif k['kind'] == 'type':
                     text = k['text']
                 else:
                     chords.append(k['text'])
-            groups.append((keyboard_args(dict(app=app,keys=chords,text=text,submit=submit)),len(group)))
+            group_args=keyboard_args(dict(app=app,keys=chords,text=text,submit=tail=='enter'))
+            if tail=='tab':
+                # Internal only. Keep mac_keyboard's public submit flag Return-only.
+                group_args['steps'].append(dict(group[-1],app='Frontmost',text='tab'))
+                group_args['advance']=True
+            groups.append((group_args,len(group)))
             continue
         groups.append((step,1))
         i += 1
@@ -235,4 +265,6 @@ def run(controls, args, cancel, deadline, valid):
                 return 'Cancelled.'
         if kind == 'keyboard':
             anchor = None
+    if len(groups)==2 and groups[0][0]['kind'] in WITH_LOOK and groups[-1][0]['kind'] in LOOK:
+        return last
     return f'Delivered {done} steps in order. {last} Verify the final state.'

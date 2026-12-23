@@ -118,7 +118,7 @@ class Call:
         self.caption=''
         self.input_tail=''
         self.delegation_id=None
-        self.seen_delegations=set()
+        self.seen_delegations={}
         self.count={'video':0,'audio':0,'received':0}
         self.error=None
         self.ready=False
@@ -177,6 +177,15 @@ class Call:
                        content='The worker has finished this request. Use its final report once. '
                                'Do not delegate again just to confirm or repeat that report. '
                                'Honor new speech and corrections immediately.'))
+
+    def ended_turn(self):
+        # Incomplete attempts are terminal for dispatch only. Never send
+        # a success notice for a blocker or carry it over to new speech.
+        if self.closed_turn is not None and self.source.input_turn==self.closed_turn:
+            return self.closed_turn
+        if (self.steer_finish and getattr(self.source,'cancel_reason',None)=='already_done'
+                and self.source.finished_turn==self.source.input_turn):
+            return self.source.input_turn
 
     def message(self,raw):
         try:
@@ -279,12 +288,13 @@ class Call:
                 delegation=meta.get('id')
                 if delegation:
                     if delegation in self.seen_delegations:return
-                    self.seen_delegations.add(delegation)
+                    self.seen_delegations[delegation]=len(self.seen_delegations)+1
                     # The service can initiate another delegation after a
                     # completed task. Keep the existing owner and its final
                     # answer. A new user turn is always eligible immediately.
-                    if self.closed_turn is not None and self.source.input_turn==self.closed_turn:
-                        self.extra_delegations[delegation]=self.closed_turn
+                    ended=self.ended_turn()
+                    if ended is not None:
+                        self.extra_delegations[delegation]=ended
                         self.log('delegation.redundant',generation=self.source.generation)
                         return
                 if (hasattr(self.source,'redundant_recovery') and
@@ -302,8 +312,10 @@ class Call:
             elif self.ready and kind=='response.event':
                 # A late event can have a previously unseen response ID. Never
                 # attach a superseded worker's first tool call to the new task.
-                if self.estimate:self.estimate.observe(e['event'])
                 owner=e.get('delegation_id')
+                if self.estimate:
+                    # Usage can arrive after a handoff. Zero means unattributed.
+                    self.estimate.observe(e['event'],worker=self.seen_delegations.get(owner,0))
                 if owner and owner in self.extra_delegations:
                     # Usage was already counted. Acknowledge any pending tool
                     # with a terminal result, never run it or adopt its worker.
@@ -311,7 +323,7 @@ class Call:
                     item=event.get('item') or {}
                     if (event.get('type')=='response.output_item.done'
                             and item.get('type')=='function_call'
-                            and self.source.input_turn==self.closed_turn==self.extra_delegations[owner]):
+                            and self.ended_turn()==self.extra_delegations[owner]):
                         self.source.dismiss_redundant(self,item)
                     return
                 if owner and self.delegation_id and owner!=self.delegation_id:

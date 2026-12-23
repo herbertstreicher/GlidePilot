@@ -132,7 +132,7 @@ class History:
             raise OSError('Unexpected task directory')
         FILE.unlink(missing_ok=True)
 
-    def configure(self, session):
+    def configure(self, session, *, deferred=None):
         if 'responses' in session['delegation']:
             session['instructions'] += (
                 ' To remember a new or corrected multi-session plan, delegate goal_check with a concise '
@@ -170,6 +170,9 @@ class History:
                    'Require a current request. Recheck the app, thread, focus and result before acting. '
                    'Do not replay uncertain actions. Ask if ambiguous.\n'
                    + legend + json.dumps(days, ensure_ascii=False, separators=(',',':')) + '\nEnd historical data.\n')
+        if deferred is not None:
+            deferred.append(context)
+            return
         session['instructions'] += context
         if 'responses' in session['delegation']:
             session['delegation']['responses']['instructions'] += context

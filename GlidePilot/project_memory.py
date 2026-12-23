@@ -299,7 +299,7 @@ class Projects:
         self.excluded_turn = None
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='project-memory')
 
-    def configure(self, session):
+    def configure(self, session, *, deferred=None):
         try:
             with database() as db:
                 summary = brief(db)
@@ -313,8 +313,10 @@ class Projects:
             if self.writable:
                 context += WRITER
         if summary:
-            context += '\nSelected project notes [local time, project, state, topic, summary, source].\n'
-            context += summary + '\nEnd project notes.\n'
+            notes = ('\nSelected project notes [local time, project, state, topic, summary, source].\n'
+                     + summary + '\nEnd project notes.\n')
+            if deferred is None:context += notes
+            else:deferred.append(notes)
         if worker is not None:
             worker['instructions'] += context
         session['instructions'] += context

@@ -47,7 +47,7 @@ class Estimate:
         self.units = 0
         self.partial = False
 
-    def observe(self, event):
+    def observe(self, event, *, worker=0):
         kind = event.get('type')
         if kind != 'response.created' and kind not in FINAL:
             return
@@ -74,7 +74,7 @@ class Estimate:
         self.missing.discard(rid)
         self.units += units
         self.partial |= info['partial']
-        self.log('cost.usage', target=short_name(model).lower(), **info)
+        self.log('cost.usage', worker=worker, target=short_name(model).lower(), **info)
 
     def stats(self, seconds):
         # Round only the combined total. No stopping or changing the time limit.

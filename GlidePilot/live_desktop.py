@@ -363,16 +363,18 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
                "Delegate a complete goal once, not each fragment of a spoken request. "
                "Do not duplicate pending work or request notes already in context. "
                "After finish_task report the result once. Never delegate again for the same "
-               "completed request without fresh user input.")
+               "completed request without fresh user input. After task_blocked report the obstacle once. "
+               "Wait for new speech before delegating a blocked task again.")
         # Keep the protocol reference stable for prefix caching. Usage
         # counters cannot attribute cache boundaries to individual fields.
         # Never put user preferences, screen data or memories in the schema.
         control['parameters']['properties']['actions']['description']=(
             "Use one call for known steps. Example focus_window @2, key cmd+f, key cmd+a, type query, key enter. "
-            "After a view, group a visible click with key cmd+a, type, key enter if requested. Use Frontmost for keys. "
+            "After a view group click, key cmd+a, type, then key tab to advance or enter to submit if requested. Use Frontmost for keys. "
             "Click moves the pointer. Skip point unless inspecting hover. Combine known visible points. "
-            "Each input returns a fresh view. Avoid another observe unless stale or missing. "
-            "End with magnify for a close-up at a known Screen point. Only if both views are essential, "
+            "Never start input sequences with observe. Each input returns a fresh view. "
+            "End with magnify for a close-up, including after activate_control, inspect_controls, search_field or navigate. "
+            "Only if both views are essential, "
             "end with observe then magnify for one combined result. Detail remains active. "
             "Stop before any unseen target, dialog or uncertain effect. Never guess hidden controls.")
         control['parameters']['properties']['actions']['items']['properties']['kind']['description']=(
@@ -449,6 +451,10 @@ class DesktopSource:
         self.repeat_views=0
         self.wait_turn=None
         self.retry_turn=None
+        self.invalid_turn=None
+        self.invalid_plans=[]
+        self.inventory=None
+        self.inventory_uses=0
         self.refusals=0
         self.closed=False
         self.mic=Mic(device,report,stop)
@@ -508,6 +514,9 @@ class DesktopSource:
 
     def session(self):
         self.quick=None
+        # Freeze the protocol before appending any user or display data.
+        # Every delegation in this connection inherits the same instructions.
+        suffix=[] if self.goal and self.actions else None
         selected=self.action_model or action_model()
         self.auto_route=(selected==AUTO and self.actions and not host.WINDOWS
                          and getattr(self.driver,'platform',None)!='windows')
@@ -518,16 +527,18 @@ class DesktopSource:
             session['instructions']+=preferences
             if self.actions:session['delegation']['responses']['instructions']+=preferences
         else:
-            session=config(self.actions,selected,self.custom_instructions,model_chat=self.model_chat)
+            session=config(self.actions,selected,self.custom_instructions if suffix is None else '',model_chat=self.model_chat)
+            if suffix is not None:suffix.append(preference_prompt(self.custom_instructions))
         if isinstance(self.did,DesktopMap):
             layout=(' The image contains all active displays in their physical arrangement. '
                     'Except for explicitly marked Detail crops, all coordinates, including window bounds [x,y,width,height], use 0–1000 over the entire image, '
                     'with origin at top left. Never scale separately per display. Ignore blank gaps. '+self.did.describe()+
                     '. Locate targets across all displays using the spoken goal, app, visible content and location. '
                     'Except for unclear recording targets, do not ask the user to select a display, move a window or bring it forward.')
-            session['instructions']+=layout
-            if self.actions:
-                session['delegation']['responses']['instructions']+=layout
+            if suffix is not None:suffix.append(layout)
+            else:
+                session['instructions']+=layout
+                if self.actions:session['delegation']['responses']['instructions']+=layout
         if (not host.WINDOWS and getattr(self.driver,'platform',None)!='windows'
                 and self.actions and self.use_quick and isinstance(self.did,DesktopMap)):
             self.quick=quick_decisions.Route()
@@ -541,8 +552,7 @@ class DesktopSource:
                   +str(self.demo_display)+'. The panel is absent from your view. For a request to record '
                   'the whole demo use record_display on that built-in display unless another target '
                   'was specified. Keep demo tasks there when possible. Never record without a request.')
-            session['instructions']+=hint
-            session['delegation']['responses']['instructions']+=hint
+            suffix.append(hint)
         if self.goal and self.actions and self.memory is not None and self.search_history:
             recall=(' Only when the speaker asks to recall a prior conversation, plan or log, use recall_history '
                     'for missing context before asking them to repeat it. It searches previous local speech by '
@@ -559,13 +569,26 @@ class DesktopSource:
         # so the model can reuse the common prefix between sessions.
         worker=session['delegation'].get('responses')
         base=len(worker['instructions']) if worker else 0
-        history_chars=0
+        history_chars=project_chars=0
         if self.memory is not None:
-            self.memory.configure(session)
-            if worker:history_chars=len(worker['instructions'])-base
+            if suffix is None:self.memory.configure(session)
+            else:
+                n=len(suffix)
+                self.memory.configure(session,deferred=suffix)
+                history_chars=len(worker['instructions'])-base+sum(map(len,suffix[n:]))
             if self.projects is not None:
-                self.projects.configure(session)
+                if suffix is None:self.projects.configure(session)
+                else:
+                    before=len(worker['instructions'])
+                    n=len(suffix)
+                    self.projects.configure(session,deferred=suffix)
+                    project_chars=len(worker['instructions'])-before+sum(map(len,suffix[n:]))
                 self.memory.on_saved=self.project_outcome
+        if suffix is not None:
+            fixed_chars=len(worker['instructions'])
+            notes=''.join(suffix)
+            session['instructions']+=notes
+            worker['instructions']+=notes
         if self.actions and self.goal and self.memory and self.projects and not self.projects.failed:
             tool=session['delegation']['responses']['tools'][0]
             props=tool['parameters']['properties']['actions']['items']['properties']
@@ -575,7 +598,7 @@ class DesktopSource:
         if self.goal and worker:
             size=len(worker['instructions'])
             self.log('cost.context',instruction_chars=size,history_chars=history_chars,
-                     project_chars=size-base-history_chars,
+                     project_chars=project_chars,fixed_chars=fixed_chars,
                      tool_chars=len(json.dumps(worker['tools'],ensure_ascii=False,separators=(',',':'))))
         return session
     def project_outcome(self,row):
@@ -656,6 +679,9 @@ class DesktopSource:
         self.first_input=self.first_tool=False
         self.last_return=None
         self.navigating.clear()
+        self.inventory=None
+        self.inventory_uses=0
+        self.last_view_kind=None
         self.repeat_views=0
         self.view=None
         if self.finished_turn==self.input_turn and (self.last_input is not None or self.refusals>=3):
@@ -753,7 +779,7 @@ class DesktopSource:
         self.calls.add(identity)
         self.log('tool.cancelled',seq=len(self.calls),generation=self.generation,reason='already_done')
         self.return_tool(c,identity,len(self.calls),'cancelled',
-                         'Already finished. No action performed. End this response without repeating the report.')
+                         'Prior attempt ended. No action performed. Do not infer success or repeat work.')
 
     def return_cancelled(self,identity):
         pending=self.pending.pop(identity,None)
@@ -877,9 +903,19 @@ class DesktopSource:
                 raise ChatViewChanged
         if self.recording is not None and self.recording.active() and settle_kind not in ('record_window','record_display','recording_status','stop_recording'):
             result=self.recording.status+' '+result
+        inventory=None
+        compact=False
         if include_context:
             result+=' '+await asyncio.to_thread(view_context,self)
-            try: result+=' '+await asyncio.to_thread(self.controls.windows.summary)
+            try:
+                # Always scan. Reference the last full list only inside this
+                # worker, for a short run of identical ordered native windows.
+                summary=await asyncio.to_thread(self.controls.windows.summary)
+                inventory=(gen,view.rows,view.keyboard,summary)
+                compact=(self.goal is not None and previous is not None and self.inventory==inventory
+                         and self.inventory_uses<6 and not chat and outcome!='blocked'
+                         and route not in ('window_list','refresh') and len(summary)>110)
+                result+=' '+('Window list unchanged. Same refs, order and bounds.' if compact else summary)
             except Exception as exc:self.log('windows.error',exc=exc)
         basis=('Detail crop [x,y,width,height] in Screen units '+str(view.crop)+
                '. Use app Detail on this image. The view remains selected. Use observe to zoom out.' if view.crop else
@@ -925,6 +961,12 @@ class DesktopSource:
                         and not view.crop and not route))
                 if changed==0 and kind in ('observe','magnify') and reuse and not chat and settle_kind!='log_view' and outcome!='blocked':
                     duplicate=await asyncio.to_thread(visual.same_view,previous,view)
+        # Preserve every input's post-action image. A read-only control
+        # inspection can reuse identical pixels and still return fresh AX data.
+        if (self.goal and previous and self.last_view_kind and not route and not overview
+                and settle_kind=='inspect_controls' and kind=='inspect_controls'
+                and outcome=='observed'):
+            duplicate=await asyncio.to_thread(visual.same_view,previous,view)
         preview=None
         if route and route!='plan' and current():
             duplicate=False
@@ -961,6 +1003,16 @@ class DesktopSource:
                    and (self.goal.conflict or self.goal.checked_turn!=self.input_turn)
                    and (route=='continuity' or self.goal.signal in ('reaffirm','followup','question')))
         if goal_view:basis+=' '+self.goal.context()
+        # For a read-only zoom, a just-issued full view can serve as its
+        # overview only if focus, stack and every overview pixel still match.
+        reuse_overview=(self.goal and overview and view.crop and previous and not previous.crop
+                        and previous.generation==gen and self.last_view_kind and not route
+                        and kind==settle_kind=='magnify' and outcome=='observed'
+                        and previous.keyboard==view.keyboard and previous.rows==view.rows
+                        and not await asyncio.to_thread(visual.desktop_changed,previous,view))
+        if reuse_overview:
+            overview=False
+            basis+=' Full screen unchanged from the previous overview. New Detail is active.'
         text=json.dumps(dict(status=outcome,result=result[:3200],image=basis),ensure_ascii=False)
         if not current():return None
         if overview and view.crop and kind=='magnify' and outcome!='blocked':
@@ -980,6 +1032,16 @@ class DesktopSource:
             if goal_view:self.goal.conflict=False
             self.view=view
             self.last_view_kind=kind if outcome!='blocked' and not chat else None
+            if self.goal:
+                if compact:
+                    self.inventory_uses+=1
+                    self.log('context.reused',seq=seq,kind='window_list',chars=len(inventory[-1])-50)
+                elif inventory and inventory[-1] in result[:3200]:
+                    self.inventory=inventory
+                    self.inventory_uses=0
+                else:
+                    self.inventory=None
+                if reuse_overview:self.log('context.reused',seq=seq,kind='observe')
             self.log('action.view',seq=seq,ready=True,detail=bool(view.crop),size_bytes=len(json.dumps(event)))
             return event
         return None
@@ -1118,6 +1180,18 @@ class DesktopSource:
             self.pending.pop(item['call_id'],None)
             self.navigating.discard(item['call_id'])
 
+    def invalid_limit(self,tool,raw):
+        # Retain only process-local fingerprints. The first malformed request
+        # gets a specific correction. Observations cannot reset this budget.
+        if self.invalid_turn!=self.input_turn:
+            self.invalid_turn=self.input_turn
+            self.invalid_plans.clear()
+        key=hash((tool,json.dumps(raw,sort_keys=True,separators=(',',':'))))
+        if key in self.invalid_plans:return True
+        self.invalid_plans.append(key)
+        del self.invalid_plans[:-12]
+        return False
+
     def exhausted(self,kind,outcome,reason,result):
         # Count failed input attempts across intervening observations. Never
         # automatically replay effects or interrupt a new spoken request.
@@ -1203,7 +1277,24 @@ class DesktopSource:
                 result='GlidePilot cannot control itself. Use session_log for its status and permissions.'
             outcome,reason='blocked','self_target' if result.startswith('GlidePilot cannot') else 'invalid_action'
             if reason=='invalid_action' and self.goal:
-                result+=' No step ran. Correct the arguments, using empty text and zero for unused fields.'
+                result='Invalid action. No step ran. '+action_sequence.correction(args)
+                if self.invalid_limit(item.get('name'),args):
+                    reason='retry_limit'
+                    result+=' Invalid sequence retry limit reached. Report the blocker and wait for new speech.'
+                    finish=True
+                else:
+                    result+=' Change the sequence. Do not repeat it.'
+                    # A requested leading observation can supply fresh evidence
+                    # without executing any of the invalid plan's inputs.
+                    steps=args.get('actions') if isinstance(args,dict) else None
+                    if (item.get('name')=='mac_control' and self.visual and self.screen is not None
+                            and isinstance(steps,list) and len(steps)>1 and isinstance(steps[0],dict)
+                            and steps[0].get('kind')=='observe' and current()):
+                        try:
+                            first=action_sequence.parse(dict(actions=steps[:1]))
+                            image_event=await self.observe_result(first,gen,seq,item['call_id'],outcome,result,current)
+                        except Exception as exc:
+                            self.log('capture.error',exc=exc)
         else:
             kind=args['kind']
             self.log('action.plan',seq=seq,kind=kind,generation=gen)
@@ -1366,6 +1457,8 @@ class DesktopSource:
         detail={'message':result} if self.detailed() else {}
         self.log('action.result',seq=seq,result=outcome,reason=reason,duration_ms=int((time.monotonic()-start)*1000),**detail)
         if self.stop.is_set() or self.closed or gen!=self.generation or (not finish and not current()):return
+        if outcome in ('delivered','app_active','verified') and kind!='chat_check':
+            self.invalid_plans.clear()
         router=getattr(c,'router',None)
         if router and (finish or outcome in ('verified','app_active')):
             router.resolved(time.monotonic(),terminal=finish)

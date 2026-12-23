@@ -128,7 +128,9 @@ def run(controls,args,cancel,deadline,valid,*,bound_window=None):
             return f'Stopped. {i} keyboard steps delivered. {reason} Check the result before continuing.'
         if not current():return interrupted('Window changed or cancelled.')
         typing=step['kind']=='type'
-        submitting=args['submit'] and i==len(args['steps'])-1
+        advancing=args.get('advance',False)
+        submitting=(args['submit'] or advancing) and i==len(args['steps'])-1
+        final_key='Tab' if advancing else 'Return'
         if typing:
             field=ready_field(s,frame.target_pid,current,cancel)
             if field is None:return interrupted('No verified editable field. No text sent.')
@@ -137,10 +139,10 @@ def run(controls,args,cancel,deadline,valid,*,bound_window=None):
             # Some AX providers publish the edited value a few frames late.
             for attempt in range(6):
                 if not current() or editable(d,frame.target_pid)!=field:
-                    return interrupted('Field changed. Return withheld.')
+                    return interrupted(f'Field changed. {final_key} withheld.')
                 if field_value(d,field)==expected:break
                 if attempt==5 or cancel.wait(.025):
-                    return interrupted('Text unverified. Return withheld.')
+                    return interrupted(f'Text unverified. {final_key} withheld.')
         def guard():
             return (current() and (not (typing or submitting) or editable(d,frame.target_pid)==field)
                     and (not submitting or field_value(d,field)==expected))
