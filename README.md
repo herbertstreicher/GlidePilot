@@ -2,10 +2,10 @@
 
 | Platform | Source in this checkout | Existing download |
 | --- | --- | --- |
-| Apple Silicon, macOS 14+ | [0.11.3 build 70](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
+| Apple Silicon, macOS 14+ | [0.11.3 build 71](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
 | Windows 11 x64 | [Windows preview, build 44](windows/README.md) · [Build and test](windows/BUILD.md) | [Preview 2](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-windows-preview.2) |
 
-For Demo mode, recording, project memory, task memory and conversation search, use the Mac build 70 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
+For Demo mode, recording, project memory, task memory and conversation search, use the Mac build 71 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
 
 **Control your desktop by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
 
@@ -19,9 +19,9 @@ We want to hear from people who rely on voice or alternative input every day. Te
 
 Good places to start include keyboard and VoiceOver access to **End & mute**, handling natural pauses without losing a task, and checking that an edit took effect across different display sizes. See [contribution ideas and test instructions](CONTRIBUTING.md).
 
-## Mac build 70 in this checkout
+## Mac build 71 in this checkout
 
-Auto handles synonymous removal requests consistently and keeps the current model through short clarifications. Build 70 reduces the delay before a post-click close-up, adds checks for pending results and can use window-level Codex focus information.
+Build 71 lets Auto return to Terra after routine navigation or a completed credential handoff. It checks unchanged close-ups locally and flags costly worker starts. Manual selection, pending result checks and window-level Codex focus checks remain available.
 
 Build 69 can type and advance with Tab after checking the field, and can return a closer view with a navigation action. It shortens unchanged window lists and avoids some duplicate images during read-only checks.
 
@@ -80,7 +80,7 @@ Use **Start sharing** for open-ended work. Live can now group up to four navigat
 
 ## Download the Mac app
 
-These steps install the older build 40 archive. For build 70, use a checkout containing [the build 70 version file](GlidePilot/app_version.py) and follow the source instructions below.
+These steps install the older build 40 archive. For build 71, use a checkout containing [the build 71 version file](GlidePilot/app_version.py) and follow the source instructions below.
 
 1. Download **GlidePilot-0.11.3-build40-Apple-Silicon.zip** from [GitHub Releases](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-build40). Requires Apple Silicon and macOS 14 or later. No separate Python installation or build is needed.
 2. Unzip the archive and move the entire GlidePilot folder to Applications. Open **GlidePilot.app**. The app is signed locally and has no Apple notarization. If macOS blocks the launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only proceed if you trust the download.
@@ -89,7 +89,7 @@ These steps install the older build 40 archive. For build 70, use a checkout con
 
 ## Run from source
 
-Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime. From the repository root, confirm that `GlidePilot/app_version.py` contains `MAC_BUILD = 70` before following the build 70 guide.
+Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime. From the repository root, confirm that `GlidePilot/app_version.py` contains `MAC_BUILD = 71` before following the build 71 guide.
 
 ```sh
 python3.12 -c 'import tkinter'

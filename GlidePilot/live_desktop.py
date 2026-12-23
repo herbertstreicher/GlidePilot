@@ -1,5 +1,5 @@
 """Native sources for the metered Live mode. No disk capture or system audio."""
-import asyncio, json, os, queue, threading, time
+import asyncio, json, os, queue, re, threading, time
 from collections import deque
 import numpy as np
 from PIL import Image
@@ -361,7 +361,8 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
     if not host.WINDOWS:
         live+=(" Answer conversational questions directly when no tool is needed. "
                "Delegate a complete goal once, not each fragment of a spoken request. "
-               "Do not duplicate pending work or request notes already in context. "
+               "Use a worker’s current evidence. Do not start another worker to restate or reconfirm it. "
+               "Use a new check only for missing or changed evidence. Do not duplicate pending work. "
                "After finish_task report the result once. Never delegate again for the same "
                "completed request without fresh user input. After task_blocked report the obstacle once. "
                "Wait for new speech before delegating a blocked task again.")
@@ -375,6 +376,7 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
             "Never start input sequences with observe. Each input returns a fresh view. "
             "A click in Detail returns a fresh close-up at the same scale. Omit magnify unless moving the crop. "
             "For a different close-up append magnify after input, activate_control, inspect_controls, search_field or navigate. "
+            "Use the returned view before zooming again. Avoid tiny crop shifts without missing evidence. "
             "Only if both views are essential, "
             "end with observe then magnify for one combined result. Detail remains active. "
             "Stop before any unseen target, dialog or uncertain effect. Never guess hidden controls.")
@@ -425,6 +427,7 @@ class DesktopSource:
         self.first_input=False
         self.first_tool=False
         self.first_delta=None
+        self.progress_seq=None
         self.action_model=None
         self.spend_alert=False
         self.quick=None
@@ -680,6 +683,7 @@ class DesktopSource:
         self.first_frames=self.recent_frames
         self.first_input=self.first_tool=False
         self.first_delta=None
+        self.progress_seq=None
         self.last_return=None
         self.navigating.clear()
         self.inventory=None
@@ -910,20 +914,31 @@ class DesktopSource:
         inventory=None
         compact=False
         if include_context:
-            result+=' '+await asyncio.to_thread(view_context,self)
+            front=await asyncio.to_thread(view_context,self)
             try:
                 # Always scan. Reference the last full list only inside this
                 # worker, for a short run of identical ordered native windows.
                 summary=await asyncio.to_thread(self.controls.windows.summary)
-                inventory=(gen,view.rows,view.keyboard,summary)
+                inventory=(gen,view.rows,view.keyboard,front,summary)
                 compact=(self.goal is not None and previous is not None and self.inventory==inventory
                          and self.inventory_uses<6 and not chat and outcome!='blocked'
                          and route not in ('window_list','refresh') and len(summary)>110)
-                result+=' '+('Window list unchanged. Same refs, order and bounds.' if compact else summary)
-            except Exception as exc:self.log('windows.error',exc=exc)
+                if compact:
+                    result+=' Window list unchanged, including focus, refs and bounds.'
+                else:
+                    result+=' '+front+' '+summary
+            except Exception as exc:
+                result+=' '+front
+                self.log('windows.error',exc=exc)
         basis=('Detail crop [x,y,width,height] in Screen units '+str(view.crop)+
                '. Use app Detail on this image. The view remains selected. Use observe to zoom out.' if view.crop else
                'Screen image includes all displays. Use app Screen for positions.')
+        if self.goal and compact:
+            if result.startswith('Observed detail from the shared desktop. '):
+                result=result.removeprefix('Observed detail from the shared desktop. ')
+            # Keep the actual coordinate mapping, including for a moved crop.
+            basis=('Detail [x,y,w,h] in Screen units '+str(view.crop)+'. Use Detail. Observe zooms out.'
+                   if view.crop else 'All displays. Use Screen.')
         if chat and kind=='magnify':
             basis+=' Current conversation near the composer. Inspect newest visible replies. Observe for the whole thread.'
         if not host.WINDOWS and outcome=='blocked' and 'verified editable field' in result:
@@ -940,15 +955,23 @@ class DesktopSource:
             if time.monotonic()-when<12 and keyboard and keyboard==view.keyboard:
                 basis+=' Before the speech pause the detail region was '+str(crop)+'. Use only if still relevant.'
         duplicate=False
+        same_area=False
+        progressed=bool(self.goal and outcome=='delivered' and previous and previous.generation==gen
+                        and view.keyboard and previous.keyboard and previous.keyboard!=view.keyboard)
         if previous and previous.crop==view.crop and previous.generation==gen:
             changed=await asyncio.to_thread(visual.changed_pixels,previous,view)
             if changed is not None:
                 basis+=' Pixels changed since previous view: '+str(changed)+'.'
                 self.log('visual.change',seq=seq,count=changed)
+                if self.goal and outcome=='delivered' and view.keyboard and changed>=64:
+                    # This is evidence for routing only, never proof of success.
+                    progressed=True
                 if repeatable:
                     same_area=(changed==0 and await asyncio.to_thread(visual.same_region,previous,view))
                     self.repeat_views=self.repeat_views+1 if same_area else 0
-                    if self.repeat_views>=2 and current():
+                    # Permit one required recheck at the normal polling
+                    # boundary. A fourth identical view still stops the loop.
+                    if self.repeat_views>=(3 if require_image else 2) and current():
                         self.log('visual.limit',seq=seq,count=self.repeat_views)
                         raise RepeatedView
                     if self.repeat_views:
@@ -963,8 +986,28 @@ class DesktopSource:
                 reuse=(self.last_view_kind==kind or
                        (repeatable and kind==settle_kind=='observe' and self.last_view_kind
                         and not view.crop and not route))
-                if changed==0 and kind in ('observe','magnify') and reuse and not chat and settle_kind!='log_view' and outcome!='blocked':
+                if changed==0 and kind in ('observe','magnify') and reuse and not chat and settle_kind!='log_view' and outcome=='observed':
                     duplicate=await asyncio.to_thread(visual.same_view,previous,view)
+        # A read-only close-up is the only image sent here. A clock or
+        # video elsewhere need not cause retransmission of that same crop.
+        detail_only=(self.goal and same_area and view.crop and self.last_view_kind
+                     and kind==settle_kind=='magnify' and not overview and not route
+                     and not require_image and not duplicate)
+        if detail_only:
+            duplicate=True
+            basis+=' Same Detail pixels. The wider screen changed. Observe for the full view.'
+        if (self.goal and kind==settle_kind=='magnify' and previous and previous.crop
+                and view.crop and previous.crop!=view.crop and previous.generation==gen
+                and previous.rows==view.rows and previous.keyboard==view.keyboard
+                and self.last_view_kind=='magnify' and not route and not require_image
+                and not overview and outcome=='observed'):
+            x,y,w,h=view.crop
+            a,b,p,q=previous.crop
+            if (w,h)==(p,q) and abs(x-a)*10<=w and abs(y-b)*10<=h:
+                # Deliver the requested pixels even on a tiny shift. Avoid
+                # another round trip to inspect the same controls.
+                basis+=' Overlapping zoom. Use this view now unless specific new evidence is needed.'
+                self.log('visual.overlap',seq=seq)
         # Preserve every input's post-action image. A read-only control
         # inspection can reuse identical pixels and still return fresh AX data.
         if (self.goal and previous and self.last_view_kind and not route and not overview
@@ -1036,11 +1079,13 @@ class DesktopSource:
         if current() and event:
             if goal_view:self.goal.conflict=False
             self.view=view
+            if progressed:self.progress_seq=seq
             self.last_view_kind=kind if outcome!='blocked' and not chat else None
             if self.goal:
                 if compact:
                     self.inventory_uses+=1
-                    self.log('context.reused',seq=seq,kind='window_list',chars=len(inventory[-1])-50)
+                    self.log('context.reused',seq=seq,kind='window_list',
+                             chars=len(front)+1+len(summary)-len('Window list unchanged, including focus, refs and bounds.'))
                 elif inventory and inventory[-1] in result[:3200]:
                     self.inventory=inventory
                     self.inventory_uses=0
@@ -1433,9 +1478,13 @@ class DesktopSource:
                     if kind=='session_log' and self.recording is not None:
                         result+=' '+self.recording.status
                     outcome,reason=outcome_for(result)
-                    if (self.goal and kind=='sequence' and outcome=='blocked' and
-                            'steps completed. Step 1: The visible target changed. No input sent.' in result):
-                        reason='changed_pixels'
+                    if self.goal and kind=='sequence' and outcome=='blocked':
+                        # Preserve partial delivery in the receipt. A stale
+                        # target at ANY step is a refresh, never a replay.
+                        miss=re.match(r'^Stopped\. \d+/\d+ steps completed\. Step \d+: '
+                                      r'(The visible target changed\. No input sent\.|No recent display frame\.)',result)
+                        if miss:
+                            reason='changed_pixels' if miss[1].startswith('The visible') else 'stale_frame'
                 except Exception as exc:
                     self.log('action.exception',exc=exc,seq=seq)
                     reason=classify(exc)['reason']
@@ -1458,7 +1507,7 @@ class DesktopSource:
                             finish=True
                             self.refusals=3
                             outcome,reason='blocked','retry_limit'
-                            result=('Screen unchanged across three checks. Stop polling. Report the pending state '
+                            result=('Screen unchanged across repeated checks. Stop polling. Report the pending state '
                                     'without claiming completion or repeating the action. Wait for a new request.')
                             image_event=visual.output_event(item['call_id'],json.dumps(dict(status=outcome,result=result)))
                         except ChatViewChanged:
@@ -1488,8 +1537,10 @@ class DesktopSource:
         if outcome in ('delivered','app_active','verified') and kind!='chat_check':
             self.invalid_plans.clear()
         router=getattr(c,'router',None)
-        if router and (finish or outcome in ('verified','app_active')):
-            router.resolved(time.monotonic(),terminal=finish)
+        if router and finish:
+            router.task_ended(time.monotonic())
+        elif router and kind and outcome in ('delivered','verified','app_active','observed'):
+            router.progress(time.monotonic(),args,outcome,self.progress_seq==seq)
         if (not finish and current() and outcome in ('blocked','failed','error')
                 and kind not in ('project_note','project_lookup','recall_history','goal_check')
                 and getattr(c,'router',None)):

@@ -139,6 +139,9 @@ class Call:
         self.status_followup=False
         self.warned_completion=False
         self.last_spoken=None
+        self.worker_turn=None
+        self.review_turn=None
+        self.expensive_worker=False
 
     def start_timer(self, now):
         # The same deadline protects input, file waits and the transport.
@@ -216,6 +219,24 @@ class Call:
         # itself a successful outcome or an authorization to take action.
         self.pending_turn=None
         self.status_followup=False
+
+    def review_delegation(self):
+        # Another worker may be necessary. Provide one reminder to Live
+        # without closing the open goal or denying a later status check.
+        s=self.source
+        if not self.router or not self.steer_finish or self.closed or self.stop.is_set():return
+        if (self.worker_turn!=s.input_turn or self.review_turn==s.input_turn
+                or self.needs_check() or s.cancel.is_set() or s.pending
+                or not s.first_tool or not self.expensive_worker):return
+        self.review_turn=s.input_turn
+        self.log('delegation.review',generation=s.generation)
+        event_id='gp_review_'+str(s.generation)
+        self.finish_notices.add(event_id)
+        self.send(dict(type='session.thinking.append',delegation_id=None,event_id=event_id,
+                       content='Same request as the prior worker. Use available verified evidence. '
+                               'Keep the current worker for unfinished steps. Avoid another delegation '
+                               'solely to repeat a view or restate the answer. Check new evidence when needed. '
+                               'Honor corrections and stops. Never replay uncertain input.'))
 
     def ended_turn(self):
         # Incomplete attempts are terminal for dispatch only. Never send
@@ -357,6 +378,10 @@ class Call:
                         self.source.redundant_recovery() is True):
                     self.log('delegation.stale',generation=self.source.generation)
                     return
+                if self.router:
+                    self.review_delegation()
+                    self.worker_turn=self.source.input_turn
+                    self.expensive_worker=False
                 self.delegation_id=delegation
                 if not getattr(self.source,'goal',None):self.input_tail=''
                 if hasattr(self.source,'delegated'):self.source.delegated()
@@ -371,7 +396,10 @@ class Call:
                 owner=e.get('delegation_id')
                 if self.estimate:
                     # Usage can arrive after a handoff. Zero means unattributed.
-                    self.estimate.observe(e['event'],worker=self.seen_delegations.get(owner,0))
+                    costly=self.estimate.observe(e['event'],worker=self.seen_delegations.get(owner,0))
+                    if (costly is True and self.router and owner and owner==self.delegation_id
+                            and self.worker_turn==self.source.input_turn):
+                        self.expensive_worker=True
                 if owner and owner in self.extra_delegations:
                     # Usage was already counted. Acknowledge any pending tool
                     # with a terminal result, never run it or adopt its worker.

@@ -1,10 +1,10 @@
-# GlidePilot 0.11.3 build 70 for macOS
+# GlidePilot 0.11.3 build 71 for macOS
 
-> [Run build 70 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 71 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
 ## Mac action efficiency
 
-Build 70 keeps routine edits on Terra. Auto uses Sol for scoped removal requests with either “remove” or “delete” and reserves Astra for complex work or higher-impact requests such as deleting production resources. Brief acknowledgments and status questions generally preserve the current model. A first stale target can be inspected locally before escalating. These choices affect model selection only. Manual selection is unchanged.
+Build 71 keeps routine edits on Terra. Auto uses Sol for scoped removal requests with either “remove” or “delete” and reserves Astra for complex work or higher-impact requests such as deleting production resources. Brief acknowledgments and status questions generally preserve the current model. A first stale target can be inspected locally before escalating. These choices affect model selection only. Manual selection is unchanged.
 
 A click followed by a close-up uses the post-action settling period once. Focus-sensitive typing still waits for the editor. When a Codex app omits its focused element, the verified window can identify a locally focused editor. All thread, field, draft and submission checks for the structured chat tools still apply.
 
@@ -66,7 +66,11 @@ Switching off discards queued speech. Microphone input, captions, desktop contro
 
 Before starting a session, choose **Auto**, **Terra**, **Sol** or **Astra** under **Intelligence** on the main panel or use **Session → Intelligence model**. A fixed selection applies throughout the next Live control session. The available choices are [GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.3 Astra](https://developers.openai.com/api/docs/models). Astra is the default. The choice is saved locally for the next launch. The three models use low reasoning effort, with no request for priority billing. View-only mode has no desktop action model. Project availability varies. The voice model remains GPT-Live-1.2. [Compare current API rates](https://developers.openai.com/api/docs/pricing).
 
-**Auto** starts with Terra for routine actions. English speech cues on this Mac suggest Sol for multi-step requests and Astra for complex work. Terra can correct a first malformed action or review a refreshed screen without switching. Further problems or a first-response stall can move Terra to Sol, then Sol to Astra. Switching models never repeats an action. Auto waits for more speech before switching on weak or unfinished cues. Focus mismatches get one local window recheck. Ambiguity still blocks input. Auto releases a temporary upgrade after verification or task end, keeping Sol for unfinished multi-step work. A complex request can still use Astra directly. The router has no extra model call. Diagnostics include approximate context sizes in characters for action instructions, history, project notes and tools. History and project notes are included in the instruction count. These counts cannot identify which tokens the service cached. It sends only the model setting using [Live session updates](https://developers.openai.com/api/docs/guides/live-delegation). The panel shows the acknowledged selection. Work already underway can use the previous model. Short confirmations generally retain the current model. A short routine request or the word “and” alone no longer promotes a request to Sol. Explicit sequences, multiple operations and tasks such as drafting or reviewing can still select Sol. The router can misclassify a task. Choose a fixed model before sharing when you want predictable behavior.
+**Auto** starts with Terra for routine actions. English speech cues on this Mac suggest Sol for multi-step requests and Astra for complex work. Terra can correct a first malformed action or review a refreshed screen without switching. Further problems or a first-response stall can move Terra to Sol, then Sol to Astra. Switching models never repeats an action. Auto waits for more speech before switching on weak or unfinished cues. Focus mismatches get one local window recheck. Ambiguity still blocks input. Auto releases a temporary upgrade after verification or repeated navigation progress. An explicit task end resets Auto to Terra. A complex request can still use Astra directly. The router has no extra model call. Diagnostics include approximate context sizes in characters for action instructions, history, project notes and tools. History and project notes are included in the instruction count. These counts cannot identify which tokens the service cached. It sends only the model setting using [Live session updates](https://developers.openai.com/api/docs/guides/live-delegation). The panel shows the acknowledged selection. Work already underway can use the previous model. Short confirmations generally retain the current model. A short routine request or the word “and” alone no longer promotes a request to Sol. Explicit sequences, multiple operations and tasks such as drafting or reviewing can still select Sol. The router can misclassify a task. Choose a fixed model before sharing when you want predictable behavior.
+
+For routine navigation Auto can return from Sol after two steps showing progress and from Astra after three. Sensitive operations are exempt from that navigation rule. A report that credential entry is complete can return to Terra. A new request to change a password selects Astra. Screen changes can inform routing but cannot verify successful delivery. A stale target partway through a sequence preserves the partial receipt. Repeated stale screens alone can lead to Sol for replanning.
+
+GlidePilot sends shorter descriptions for unchanged window lists. A repeated read-only close-up can reference the previous image when its pixels, window stack and focus match, even if the wider desktop changed. New images still accompany changed details and required rechecks. These measures reduce new input. The service may still retain prior context.
 
 A missing or mismatched acknowledgment pauses switching. If Live reports an asynchronous validation failure for a switch, the app attempts to restore Terra once. There is no task replay. A failed correction can end sharing. Fresh observations can refer back to an identical image when the target and focus still match. Related project updates can use one transaction for up to three notes. Repeated dates in task history are grouped without dropping notes. The app keeps fixed tool usage guidance in the tool schema to reduce repeated top-level instructions. See [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching).
 
@@ -181,6 +185,8 @@ After a verified window focus or app activation, GlidePilot can send the focused
 ### Session duration
 
 Before starting a session, choose **Settings → Session length** or **Session → Session length**. Options are 5 minutes (default), 10 minutes, 20 minutes and No time limit. The choice is remembered, including a previous unlimited selection. The countdown starts when Live reports that the session has started. An unlimited session shows elapsed time. **End & mute** stops locally. A disconnect or service limit can still end the session. Paid API tests keep their separate 25- or 27-second limits.
+
+When the first reported response from a worker or a changed model costs an estimated $0.10 or more, diagnostics record `cost.restart`. On a subsequent delegation in the same turn, Auto can remind Live once to use existing verified results. This cannot undo a charge or enforce a spending limit.
 
 The dollar amount next to the timer estimates active video time at [$0.07 per minute including audio](https://developers.openai.com/api/docs/pricing#live-session-duration), prorated per whole second and rounded to US cents for display. Five, ten and twenty full minutes correspond to $0.35, $0.70 and $1.40. Both displays use a single video stream. The panel adds reported Terra, Sol and Astra usage to the video amount. The estimate counts cached reads, writes and output separately, using Standard short or long rates. It assumes 30-minute writes when the service supplies only an aggregate write count. A partial estimate can reflect outstanding responses, missing token details or an unrecognized model. Tools, Decisions, account adjustments and unreported usage can change your bill.
 
@@ -304,7 +310,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 70` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 71` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -445,7 +451,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 70 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 71 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

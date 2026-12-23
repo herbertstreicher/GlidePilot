@@ -38,6 +38,31 @@ STATUS = re.compile(r"^(?:(?:ok(?:ay)?|so|and|now|then|well)[, ]+)*"
                     r"(?: now| yet)?[.?! ]*$",re.I)
 
 
+# Match completed handoffs only. Partial captions such as "password" can
+# still introduce a security decision. An acknowledgment never issues input.
+HANDOFF = re.compile(
+    r"^(?:(?:ok(?:ay)?|now|yes|so|done)[, ]+)*(?:(?:the|my) )?"
+    r"(?:password|passcode|code|pin)(?:['’]s| is| has been)? (?:in|entered|filled in|accepted)"
+    r"(?: now)?[.! ]*$|^(?:i(?:['’]ve| have)? )?(?:entered|typed|filled in) (?:the |my )?"
+    r"(?:password|passcode|code|pin)[.! ]*$",re.I)
+POSSIBLE_HANDOFF = re.compile(
+    r"^(?:(?:ok(?:ay)?|now|yes|so|done)[, ]+)*(?:(?:the|my) )?"
+    r"(?:password|passcode)(?:['’]s| is| has been)?[ .,!]*$",re.I)
+SENSITIVE = re.compile(
+    r"\b(?:security|credentials?|passwords?|passcode|permissions?|purchase|payment|"
+    r"deploy|merge|publish|authorize|transfer funds|submit order|production|irreversible)\b",re.I)
+ROUTINE = frozenset(('focus_window','open_app','raise_window','navigate','scroll_run',
+                     'scroll','click','double_click','point','inspect_controls','search_field'))
+REFRESH = frozenset(('changed_pixels','stale_frame','changed_focus'))
+
+
+def navigation(plan):
+    """Only explicit desktop navigation. Never infer progress from a caption."""
+    if plan['kind']!='sequence':return plan['kind'] in ROUTINE
+    steps=[step['kind'] for step,_ in plan['groups'] if step['kind'] not in ('observe','magnify')]
+    return bool(steps) and all(kind in ROUTINE for kind in steps)
+
+
 def classify(text):
     """None leaves the current task's model in place during incomplete speech."""
     text = text.strip().lstrip('.,!? ')
@@ -47,7 +72,9 @@ def classify(text):
         return None
     if STATUS.fullmatch(text):
         return None
-    if COMPLEX.search(text) or len(text.split()) >= 45:
+    if HANDOFF.fullmatch(text):
+        return TERRA
+    if COMPLEX.search(text) or SENSITIVE.search(text):
         return ASTRA
     if REMOVAL.search(text):
         # A model choice grants no authority. Keep a scoped operation on
@@ -79,6 +106,8 @@ class Router:
         self.inherited = TERRA
         self.boosted = False
         self.base = TERRA
+        self.protected = self.prior_protected = False
+        self.routine_steps = 0
         self.corrected_schema = False
 
     def heard(self, turn, delta, now, halt):
@@ -88,6 +117,8 @@ class Router:
             self.turn, self.tail, self.recovering = turn, '', False
             # A completed recovery can have a Terra update still in flight.
             self.inherited = self.desired if self.pending else self.current
+            self.prior_protected = self.protected
+            self.routine_steps = 0
             self.desired = self.inherited
             self.failures = 0
             self.corrected_schema = False
@@ -101,19 +132,26 @@ class Router:
         if (model==SOL and self.inherited==ASTRA and REMOVAL.search(self.tail)
                 and re.search(r"\b(?:it|that|those|them|continue|proceed)\b",self.tail,re.I)):
             model=ASTRA
+        if HANDOFF.fullmatch(self.tail.strip().lstrip('.,!? ')):
+            self.recovering = self.boosted = False
         if self.recovering and model != ASTRA:
             return
         if model == ASTRA:
+            # Security and destructive work cannot be downgraded merely
+            # because the intervening actions look like navigation.
+            self.protected = bool(SENSITIVE.search(self.tail) or REMOVAL.search(self.tail)
+                                  or self.prior_protected)
             # A complex goal owns Astra independently of a temporary boost.
             self.boosted = self.recovering = False
         if model is None:
             # In particular an unfinished "please go ahead with it" must
             # not leave a speculative downgrade queued.
             self.desired = self.inherited
+            self.protected = self.prior_protected
             return
         # Keep a complex clarification on its existing worker until a
         # concrete new command. Never bounce on every streaming fragment.
-        if (self.inherited != TERRA and model == TERRA and
+        if (self.inherited != TERRA and model == TERRA and not HANDOFF.fullmatch(self.tail.strip()) and
                 not SIMPLE.search(self.tail) and not EDIT.fullmatch(self.tail.strip()) and
                 (cue(self.tail) == 'followup' or re.match(r'^\s*(?:why not|no[ ,]|i meant|yes[ ,]|continue\b)',self.tail,re.I))):
             self.desired = self.inherited
@@ -124,10 +162,15 @@ class Router:
                 re.search(r'\b(then|before|after|followed by|and|or)\s*$', self.tail, re.I)):
             self.desired = self.inherited
             return
+        if model!=ASTRA:
+            self.protected = bool(REMOVAL.search(self.tail) and model!=TERRA)
         if model != self.desired:
             self.desired = model
             # Coalesce fragments without delaying a response or a tool result.
             self.due = now + (0 if model == ASTRA else .16)
+        if model==ASTRA and POSSIBLE_HANDOFF.fullmatch(self.tail.strip()):
+            # Coalesce a possible handoff report without delaying a tool.
+            self.due=now+.35
         if (model == SOL and not MULTI.search(self.tail) and not SEQUENCE.search(self.tail)
                 and not REMOVAL.search(self.tail)):
             self.due = now + .45
@@ -136,6 +179,45 @@ class Router:
         if model != self.inherited:
             self.boosted = False
         self.poll(now)
+
+    def task_ended(self, now):
+        """An explicit terminal action ends the premium phase, even without a boost."""
+        if self.frozen or self.call.stop.is_set():return
+        self.protected=self.prior_protected=False
+        self.tail=''
+        self.routine_steps=self.failures=0
+        self.corrected_schema=self.recovering=self.boosted=False
+        self.inherited=self.base=self.desired=TERRA
+        self.due=now
+        self.poll(now)
+
+    def progress(self, now, plan, outcome, changed):
+        """Forget previous misses on real progress. This is not a success receipt."""
+        if self.frozen or self.call.stop.is_set():return
+        verified=outcome in ('app_active','verified') and plan['kind']!='chat_check'
+        moved=outcome=='delivered' and changed and navigation(plan)
+        if not (verified or moved):
+            if outcome!='observed':self.routine_steps=0
+            return
+        self.failures=0
+        self.corrected_schema=False
+        if not navigation(plan):
+            self.routine_steps=0
+            if verified:self.resolved(now)
+            return
+        self.routine_steps+=1
+        if self.protected or self.pending or self.current!=self.desired:return
+        if self.boosted and (verified or self.routine_steps>=2):
+            self.resolved(now)
+            return
+        # Allow a planning phase. Require consecutive navigational progress
+        # before changing model once, without waiting or issuing a new call.
+        if (self.current==SOL and self.routine_steps>=2 or
+                self.current==ASTRA and self.routine_steps>=3):
+            self.inherited=self.base=self.desired=TERRA
+            self.routine_steps=0
+            self.due=now
+            self.poll(now)
 
     def resolved(self, now, *, terminal=False):
         """Release recovery pricing only on evidence or an explicit task end."""
@@ -161,6 +243,7 @@ class Router:
         if reason in ('changed_window','thread_mismatch','thread_separator','thread_missing','thread_conflict'):
             self.call.log('route.local', reason=reason)
             return
+        self.routine_steps=0
         self.failures += 1
         if self.pending or self.desired == ASTRA:
             return
@@ -170,7 +253,9 @@ class Router:
             self.corrected_schema = True
             self.call.log('route.local', reason=reason)
             return
-        if self.failures == 1 and reason in ('changed_pixels','stale_frame','changed_focus'):
+        # A stale view can justify a Sol replan after repeated misses.
+        # More model changes cannot restore old pixels or a lost editor.
+        if reason in REFRESH and (self.failures == 1 or self.current==SOL):
             self.call.log('route.local', reason=reason)
             return
         if not self.boosted:

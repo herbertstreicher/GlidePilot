@@ -44,6 +44,7 @@ class Estimate:
     def __init__(self, log, alert=False):
         self.log, self.alert = log, alert
         self.seen, self.missing, self.pending = set(), set(), set()
+        self.last_model = {}
         self.units = 0
         self.partial = False
 
@@ -74,7 +75,18 @@ class Estimate:
         self.missing.discard(rid)
         self.units += units
         self.partial |= info['partial']
-        self.log('cost.usage', worker=worker, target=short_name(model).lower(), **info)
+        target=short_name(model).lower()
+        self.log('cost.usage', worker=worker, target=target, **info)
+        if worker:
+            first=self.last_model.get(worker)!=model
+            self.last_model[worker]=model
+            # A tenth of a dollar for one first response is a useful local
+            # signal. This is not a spending cap and never stops a request.
+            if first and units>=2_000_000:
+                self.log('cost.restart',worker=worker,target=target,
+                         input_tokens=info['input_tokens'],cached_tokens=info['cached_tokens'])
+                return True
+        return False
 
     def stats(self, seconds):
         # Round only the combined total. No stopping or changing the time limit.
