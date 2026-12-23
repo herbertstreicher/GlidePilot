@@ -43,8 +43,38 @@ class Protocol(unittest.TestCase):
             self.assertEqual(len(self.replies),2)
             self.assertEqual(self.send('ping')['result'],{})
             tools = self.send('tools/list')['result']['tools']
-            self.assertEqual(len(tools),17)
+            self.assertEqual(len(tools),18)
+            self.assertIn('desktop_visual_type', {tool['name'] for tool in tools})
             self.assertTrue(all(not t['inputSchema']['additionalProperties'] for t in tools))
+
+    def test_scroll_signs_documented_for_both_tools(self):
+        for name in ('desktop_scroll','desktop_sequence'):
+            doc = mcp_tools.TOOLS[name]['description'].lower()
+            self.assertIn('negative delta scrolls down', doc)
+            self.assertIn('positive delta scrolls up', doc)
+        for delta in (0, True, -7, 7):
+            point = dict(x=250, y=500, delta=delta)
+            with self.assertRaises(ValueError):
+                mcp_tools.check('desktop_scroll', dict(view=1, **point))
+            with self.assertRaises(ValueError):
+                mcp_tools.check('desktop_sequence', dict(view=1, actions=[dict(kind='scroll', **point)]))
+
+    def test_line_breaks_only_in_comparisons(self):
+        for sep in ('\r','\n','\r\n'):
+            text = 'first'+sep+'second'
+            mcp_tools.check('desktop_verify_text', dict(window='@1', text=text))
+            mcp_tools.check('desktop_type', dict(window='@1', text='safe', expected=text))
+            for name, args in [('desktop_type',dict(window='@1',text=text)),
+                               ('desktop_visual_type',dict(view=1,x=10,y=10,text=text)),
+                               ('desktop_sequence',dict(view=1,actions=[dict(kind='type',text=text)])),
+                               ('desktop_keyboard',dict(window='@1',keys=[text]))]:
+                with self.assertRaises(ValueError):
+                    mcp_tools.check(name,args)
+        for invalid in ('\x00','\t','\x1b','x'*4097):
+            with self.assertRaises(ValueError):
+                mcp_tools.check('desktop_verify_text',dict(window='@1',text=invalid))
+            with self.assertRaises(ValueError):
+                mcp_tools.check('desktop_type',dict(window='@1',text='ok',expected=invalid))
 
     def test_no_private_or_arbitrary_dispatch(self):
         self.send('initialize',**INIT)
@@ -133,6 +163,125 @@ class Desktop(unittest.TestCase):
         self.f.s.stop.set()
         self.assertTrue(self.api.call('window_list',{})['isError'])
         self.assertFalse(self.f.v.posts)
+
+    def test_multiline_exact_match_and_precondition(self):
+        self.api.call('window_list',{})
+        value = 'alpha\r\nbeta\n'
+        self.f.k.field['AXValue'] = value
+        self.assertFalse(self.api.call('desktop_verify_text',dict(window='@1',text=value))['isError'])
+        different = value.replace('\r','')
+        self.assertTrue(self.api.call('desktop_verify_text',dict(window='@1',text=different))['isError'])
+        self.assertTrue(self.api.call('desktop_type',dict(window='@1',text='x',expected=different))['isError'])
+        self.f.d.execute.assert_not_called()
+        self.assertFalse(self.api.call('desktop_type',dict(window='@1',text='x',expected=value))['isError'])
+        self.assertEqual(self.f.k.steps(),['type'])
+
+    def test_verification_mismatch_unreadable_focus_and_privacy(self):
+        self.api.call('window_list',{})
+        def verify(reason):
+            out = self.api.call('desktop_verify_text',dict(window='@1',text='private expectation'))
+            self.assertTrue(out['isError'])
+            self.assertIn(reason,out['content'][0]['text'].lower())
+            self.assertNotIn('private',str(out))
+        self.f.k.field['AXValue']='private contents'
+        verify('mismatch')
+        with patch('keyboard_sequence.field_value',side_effect=RuntimeError('private data')):
+            verify('unreadable')
+        with patch('keyboard_sequence.editable',side_effect=['field','other']):
+            verify('focus changed')
+        self.f.k.field['AXValue']=None
+        verify('unreadable')
+        self.f.k.field['AXSubrole']='AXSecureTextField'
+        with patch('keyboard_sequence.field_value') as read:
+            verify('unavailable')
+            read.assert_not_called()
+        self.f.d.foreground.return_value=(101,'Other')
+        verify('focus changed')
+        self.f.d.execute.assert_not_called()
+
+    def test_scroll_sign_and_unchanged_hint(self):
+        q = self.f.d.q
+        point = dict(x=250,y=500)
+        self.api.call('desktop_observe',{})
+        out = self.api.call('desktop_scroll',dict(view=1,delta=-4,**point))
+        self.assertFalse(out['isError'])
+        self.assertIn('No visible change',out['content'][0]['text'])
+        self.assertEqual(len(out['content']),1)
+        self.api.call('desktop_observe',point)
+        out = self.api.call('desktop_sequence',dict(view=2,actions=[
+            dict(kind='scroll',x=500,y=500,delta=3)]))
+        self.assertIn('No visible change',out['content'][0]['text'])
+        self.assertEqual([c.args[-1] for c in q.CGEventCreateScrollWheelEvent.call_args_list],[-4,3])
+
+    def test_scroll_changed_or_capture_failed_never_retried(self):
+        q = self.f.d.q
+        point = dict(view=1,x=250,y=500,delta=-3)
+        self.api.call('desktop_observe',{})
+        def wheel(*args):
+            self.f.v.image.paste('black',(200,200,500,500))
+            return 'wheel'
+        q.CGEventCreateScrollWheelEvent.side_effect=wheel
+        out = self.api.call('desktop_scroll',point)
+        self.assertFalse(out['isError'])
+        self.assertNotIn('No visible change',str(out))
+        self.api.call('desktop_observe',{})
+        with patch('visual_loop.snapshot',side_effect=RuntimeError('private data')):
+            out = self.api.call('desktop_scroll',dict(point,view=2))
+        self.assertFalse(out['isError'])
+        self.assertIn('Could not check',str(out))
+        self.assertNotIn('private',str(out))
+        self.assertEqual(q.CGEventCreateScrollWheelEvent.call_count,2)
+
+    def opaque_codex(self):
+        self.f.v.sim.owner[100] = 'Codex'
+        self.f.d.foreground.return_value = (100,'Codex')
+        self.f.k.field['AXRole'] = 'AXGroup'
+        self.f.s.model_chat = True
+        self.f.d.q.CGEventCreateKeyboardEvent.side_effect = lambda _,code,down:(code,down)
+        return self.enterContext(patch('visual_entry.secure_input',return_value=False))
+
+    def test_explicit_visual_typing_in_codex_requires_new_view(self):
+        from mac_keys import CODES
+        self.opaque_codex()
+        self.api.call('window_list',{})
+        self.api.call('desktop_observe',{})
+        self.api.call('desktop_click',dict(view=1,x=250,y=500))
+        self.f.v.posts.clear()
+        out = self.api.call('desktop_type',dict(window='@1',text='abc'))
+        self.assertTrue(out['isError'])
+        self.assertIn('desktop_visual_type',str(out))
+        args = dict(view=1,x=500,y=500,text='abc')
+        self.assertTrue(self.api.call('desktop_visual_type',args)['isError'])
+        self.assertFalse(self.f.v.posts)
+        self.api.call('desktop_observe',dict(x=250,y=500))
+        out = self.api.call('desktop_visual_type',dict(args,view=2))
+        self.assertFalse(out['isError'],str(out))
+        self.assertIn('without Return',str(out))
+        self.assertTrue(self.api.call('desktop_visual_type',dict(args,view=2))['isError'])
+        self.assertEqual(self.f.v.posts,[(CODES[c],down) for c in 'abc' for down in (True,False)])
+
+    def test_visual_typing_chat_switch_secure_field_and_changed_focus(self):
+        secure = self.opaque_codex()
+        def blocked(view):
+            out = self.api.call('desktop_visual_type',dict(view=view,x=250,y=500,text='abc'))
+            self.assertTrue(out['isError'],str(out))
+            self.assertFalse(self.f.v.posts)
+            return out['content'][0]['text']
+        self.f.s.model_chat=False
+        self.api.call('desktop_observe',{})
+        self.assertIn('Direct chat editing is disabled',blocked(1))
+        self.f.s.model_chat=True
+        secure.return_value=True
+        self.api.call('desktop_observe',{})
+        blocked(2)
+        secure.return_value=False
+        self.f.k.field['AXSubrole']='AXSecureTextField'
+        self.api.call('desktop_observe',{})
+        blocked(3)
+        self.f.k.field['AXSubrole']=''
+        self.api.call('desktop_observe',{})
+        self.f.d.foreground.return_value=(101,'Other')
+        blocked(4)
 
     def test_separate_recording_review(self):
         import window_recording

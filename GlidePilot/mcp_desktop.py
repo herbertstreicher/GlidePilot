@@ -3,6 +3,7 @@ import base64
 from io import BytesIO
 import time
 import action_sequence
+import chat_route
 import keyboard_sequence
 import visual_loop
 import window_recording
@@ -51,19 +52,48 @@ class Desktop:
                                    data=base64.b64encode(buf.getvalue()).decode('ascii')))
         return out
 
-    def field_matches(self, ref, expected):
+    def verify_text(self, ref, expected):
         s = self.s
-        w = s.controls.windows.scan().get(ref)
-        if not w or not s.driver.input_allowed(w.pid):
-            return False
-        anchor = (w.pid, (w.wid, w.box))
-        if visual_loop.focus(s.driver) != anchor:
-            return False
-        field = keyboard_sequence.editable(s.driver, w.pid)
-        if field is None or keyboard_sequence.field_value(s.driver, field) != expected:
-            return False
-        return (visual_loop.focus(s.driver) == anchor and
-                keyboard_sequence.editable(s.driver, w.pid) == field and not s.stop.is_set())
+        unavailable = result('Field unavailable or unreadable. No input sent.', True)
+        changed = result('Focus changed or the requested window is not frontmost. No input sent.', True)
+        try:
+            w = s.controls.windows.scan().get(ref)
+            if not w or not s.driver.input_allowed(w.pid):
+                return unavailable
+            anchor = (w.pid, (w.wid, w.box))
+            if visual_loop.focus(s.driver) != anchor:
+                return changed
+            field = keyboard_sequence.editable(s.driver, w.pid)
+            if field is None:
+                return unavailable
+            value = keyboard_sequence.field_value(s.driver, field)
+            # Never report a mismatch from a read that raced a focus change.
+            if (visual_loop.focus(s.driver) != anchor or
+                    keyboard_sequence.editable(s.driver, w.pid) != field):
+                return changed
+            if s.stop.is_set() or not isinstance(value, str):
+                return unavailable
+        except Exception:
+            # Native error messages can contain private field data.
+            return unavailable
+        if value != expected:
+            return result('Text mismatch in the focused field. No input sent.', True)
+        return result('Verified exact focused text.')
+
+    def scroll_feedback(self):
+        # A delivered wheel event may have no visible effect. Compare once,
+        # keeping both captures local. Never turn a read failure into a retry.
+        s = self.s
+        previous = s.view
+        try:
+            if s.stop.wait(.12) or s.cancel.is_set():
+                return ''
+            current = visual_loop.snapshot(s, step('scroll'), s.generation, previous)
+            if previous.rows == current.rows and visual_loop.same_region(previous, current):
+                return ' No visible change detected after scrolling. The view may already be at a boundary.'
+        except Exception:
+            return ' Could not check for visible movement. Observe before scrolling again.'
+        return ''
 
     def call(self, name, a):
         check(name, a)
@@ -81,9 +111,7 @@ class Desktop:
             refs = ', '.join(f'{w.ref}={w.wid}' for w in windows.values())
             return result(s.did.describe()+' Native IDs '+refs+'. '+s.controls.windows.summary())
         if name == 'desktop_verify_text':
-            if self.field_matches(a['window'], a['text']):
-                return result('Verified exact focused text.')
-            return result('Field unavailable, changed or different. No input sent.', True)
+            return self.verify_text(a['window'], a['text'])
         if name == 'desktop_observe':
             return self.observe(a)
         if 'view' in a and (self.view_id != a['view'] or not s.view or
@@ -91,10 +119,14 @@ class Desktop:
             return result('Missing, consumed or stale view. Call desktop_observe again.', True)
         # One action or validated sequence per image. Never reuse uncertain input.
         self.view_id = None
-        if name in ('desktop_click','desktop_scroll','desktop_sequence'):
+        scroll_only = False
+        if name == 'desktop_visual_type':
+            plan = step('visual_type', 'Detail' if s.view.crop else 'Screen', a['text'], a['x'], a['y'])
+        elif name in ('desktop_click','desktop_scroll','desktop_sequence'):
             point_app = 'Detail' if s.view.crop else 'Screen'
             actions = a.get('actions') or [dict(kind=a.get('kind','scroll' if 'delta' in a else 'click'),
                                                  x=a['x'], y=a['y'], delta=a.get('delta',0))]
+            scroll_only = all(x['kind'] == 'scroll' for x in actions)
             plan = action_sequence.parse(dict(actions=[
                 step(app=point_app if x['kind'] in POINTER else 'Frontmost', **x) for x in actions]))
         elif name in ('desktop_keyboard','desktop_type'):
@@ -119,6 +151,16 @@ class Desktop:
                 plan['expected'] = a['expected']
             receipt = s.controls.run(plan, s.cancel, deadline)
             state, _ = outcome_for(receipt)
+            if scroll_only and state == 'delivered':
+                receipt = ('Delivered scroll.' if len(actions) == 1 else
+                           f'Delivered {len(actions)} scroll steps in order.')
+                receipt += self.scroll_feedback()
+            if name == 'desktop_visual_type' and receipt == chat_route.ROUTE:
+                return result('Direct chat editing is disabled. No text sent.', True)
+            if (name == 'desktop_type' and 'expected' not in a
+                    and 'No verified editable field. No text sent.' in receipt):
+                receipt += (' For a visibly focused custom editor, get a fresh desktop_observe '
+                            'view and use desktop_visual_type at the caret.')
             return result(receipt, state == 'blocked')
         finally:
             s.view = None
