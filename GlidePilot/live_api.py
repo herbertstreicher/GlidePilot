@@ -2,9 +2,9 @@
 import asyncio, json, math, time, urllib.request, urllib.error, re
 from diagnostics import Journal, recorder
 from intent import boundary
-from intelligence import Router
+from intelligence import Router, STATUS
+from goal_context import PENDING, COMPLETE, cue
 from live_cost import Estimate, VIDEO_CENTS_PER_MINUTE
-from goal_context import cue
 from fractions import Fraction
 from aiortc import (RTCPeerConnection, RTCConfiguration, RTCSessionDescription,
                     MediaStreamTrack, RTCRtpSender)
@@ -133,6 +133,12 @@ class Call:
         self.extra_delegations={}
         self.finish_notices=set()
         self.steer_finish=False
+        self.pending_turn=None
+        self.pending_notice=None
+        self.pending_after=0
+        self.status_followup=False
+        self.warned_completion=False
+        self.last_spoken=None
 
     def start_timer(self, now):
         # The same deadline protects input, file waits and the transport.
@@ -177,6 +183,39 @@ class Call:
                        content='The worker has finished this request. Use its final report once. '
                                'Do not delegate again just to confirm or repeat that report. '
                                'Honor new speech and corrections immediately.'))
+
+    def pending_report(self, text):
+        # A non-speaking hint for Live. Never issue input, start a worker
+        # or retry a task. Keep no transcript or target in this state.
+        if (not self.steer_finish or self.closed or self.stop.is_set() or not self.ready
+                or not self.delegation_id or not self.source.first_input
+                or self.pending_notice==self.source.generation
+                or not isinstance(text,str) or not PENDING.search(text)):
+            return
+        self.pending_turn=self.source.input_turn
+        self.pending_notice=self.source.generation
+        self.pending_after=len(self.source.calls)
+        self.warned_completion=False
+        self.status_followup=False
+        event_id='gp_pending_'+str(self.pending_notice)
+        self.finish_notices.add(event_id)
+        self.log('outcome.pending',generation=self.pending_notice)
+        self.send(dict(type='session.thinking.append',delegation_id=None,event_id=event_id,
+                       content='Pending operation. Do not claim completion without a fresh read-only '
+                               'status check and explicit final evidence. Never repeat the operation. '
+                               'Respect stops and corrections. Do not poll.'))
+
+    def needs_check(self):
+        return self.pending_turn is not None and (
+            self.pending_turn==self.source.input_turn or self.status_followup)
+
+    def rechecked(self,seq):
+        if not self.needs_check() or seq<=self.pending_after:return
+        self.log('outcome.rechecked',generation=self.source.generation,seq=seq)
+        # Only the model can interpret the new image. A capture is never
+        # itself a successful outcome or an authorization to take action.
+        self.pending_turn=None
+        self.status_followup=False
 
     def ended_turn(self):
         # Incomplete attempts are terminal for dispatch only. Never send
@@ -258,6 +297,11 @@ class Call:
                         self.source.input_activity(now,halt=halt,new_turn=True)
                     else:
                         self.source.input_activity(now,halt=halt,continuation=continuation)
+                    if self.pending_turn is not None:
+                        self.status_followup=bool(STATUS.fullmatch(self.input_tail.strip()))
+                        if halt:
+                            self.pending_turn=None
+                            self.status_followup=False
                     if self.router:self.router.heard(self.source.input_turn,delta,now,halt)
                     route=getattr(self.source,'quick',None)
                     if route is not None:route.heard(e.get('event_id'),self.source.input_turn,halt,delta)
@@ -268,6 +312,18 @@ class Call:
                 self.chars[who]+=len(e['delta'])
                 self.transcripts[who]=(self.transcripts[who]+e['delta'])[-1800:]
                 self.caption=(self.caption+e['delta'])[-1800:]
+                if who=='output' and self.steer_finish:
+                    now=time.monotonic()
+                    if speaker_changed or self.last_spoken is None or now-self.last_spoken>1.5:
+                        self.spoken_tail=''
+                    self.last_spoken=now
+                    self.spoken_tail=(self.spoken_tail+e['delta'])[-320:]
+                    self.pending_report(self.spoken_tail)
+                    if (self.needs_check() and not self.warned_completion
+                            and COMPLETE.search(self.spoken_tail) and not PENDING.search(self.spoken_tail)):
+                        self.warned_completion=True
+                        self.log('outcome.unconfirmed',generation=self.source.generation)
+                        self.report('blocked','Completion needs a fresh status check. Do not repeat the operation.')
                 self.report(who,self.caption)
             elif self.ready and kind=='decision.event':
                 route=getattr(self.source,'quick',None)

@@ -259,7 +259,8 @@ def run(controls, args, cancel, deadline, valid):
                 return partial('New window is missing or ambiguous.')
         if kind in FOCUS and anchor and visual.focus(s.driver) != anchor:
             return partial('Window focus changed.')
-        if kind in CLICK and ix+1 < len(groups):
+        if (kind in CLICK and ix+1 < len(groups) and
+                (host.WINDOWS or groups[ix+1][0]['kind'] not in LOOK)):
             # Give the app a chance to apply the click and expose its focused field.
             if cancel.wait(.065) or not active():
                 return 'Cancelled.'

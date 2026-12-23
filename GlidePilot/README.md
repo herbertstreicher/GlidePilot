@@ -1,8 +1,14 @@
-# GlidePilot 0.11.3 build 69 for macOS
+# GlidePilot 0.11.3 build 70 for macOS
 
-> [Run build 69 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 70 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
 ## Mac action efficiency
+
+Build 70 keeps routine edits on Terra. Auto uses Sol for scoped removal requests with either “remove” or “delete” and reserves Astra for complex work or higher-impact requests such as deleting production resources. Brief acknowledgments and status questions generally preserve the current model. A first stale target can be inspected locally before escalating. These choices affect model selection only. Manual selection is unchanged.
+
+A click followed by a close-up uses the post-action settling period once. Focus-sensitive typing still waits for the editor. When a Codex app omits its focused element, the verified window can identify a locally focused editor. All thread, field, draft and submission checks for the structured chat tools still apply.
+
+During Live control, a pending operation reported after input can trigger one reminder per worker. The model should check status without replaying the operation. A premature finish for that pending turn or a recognized status follow-up is marked incomplete. The panel can flag an unconfirmed spoken claim. Live audio can arrive before the transcript. A fresh observation supplies evidence for the model to evaluate and never proves completion by itself. Diagnostic events distinguish pending reports, rechecks and unconfirmed claims. When streaming deltas are available, timing events separate the wait for the first response fragment from time spent assembling the tool call.
 
 Build 69 checks focus and reads back typed text before a combined Tab action. A control action or navigation step can include a final overview or detail request. Invalid combinations execute no input. A repeat of the same invalid plan among the last 12 failures without progress ends that attempt. Speak again to continue.
 
@@ -298,7 +304,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 69` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 70` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -439,7 +445,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 69 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 70 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

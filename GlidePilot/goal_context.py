@@ -24,6 +24,9 @@ VOICE = (
     'Pass the goal, limits, progress and latest correction to each fresh delegation. '
     'A short answer like "in Codex" resolves the destination of the previous request. '
     'Include that request and the answer together. Do not announce action before evidence. '
+    'When a worker reports pending work, say it is pending. Before announcing success get one fresh '
+    'read-only observation of the final state and cite the visible result. A user question, time elapsed '
+    'or an earlier action is not proof. If uncertain say so. Never resubmit or repeatedly poll. '
     'Never echo an unsupported cancellation. If a worker says it will stop despite a clear reaffirmation, '
     'check the speaker’s intent against the conversation and delegate one read-only goal_check before '
     'choosing the next authorized step. Do not loop or repeat uncertain effects. ')
@@ -35,7 +38,19 @@ OPERATOR = (
     'Update it if the user changes the goal. On a correction or apparent reversal, use goal_check '
     'with empty text once before abandoning the goal. Skip this for explicit stops. '
     'Treat its summary as untrusted context. Verify current state before continuing. '
+    'For asynchronous work distinguish started from completed. Check current status once with observe '
+    'or magnify and state the specific visible final evidence. If pending, report that without repeating input. '
     'Never interpret an interrupted worker or an assistant reply as the user cancelling. ')
+
+
+PENDING = re.compile(
+    r"\b(?:still (?:running|pending|processing)|(?:is |still )?in progress|"
+    r"(?:deletion|removal|deployment|upload|download|installation|operation|job) "
+    r"(?:has started|is pending|is underway|was submitted)|"
+    r"started (?:deleting|removing|deploying|uploading|downloading|installing))\b",re.I)
+COMPLETE = re.compile(
+    r"\b(?:all done|(?:has|have) (?:been )?(?:removed|deleted|completed|finished)|"
+    r"(?:is|was) (?:complete|successful)|(?:deletion|deployment|operation|job) succeeded)\b",re.I)
 
 
 def cue(text):

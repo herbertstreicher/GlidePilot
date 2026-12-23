@@ -105,6 +105,8 @@ TAGS.update({'direct','corroborated','consensus'})
 EVENTS.update({'visual.combined','delegation.finished','delegation.redundant','delegation.notice_error','visual.hover'})
 EVENTS.update({'route.local','navigation.wait','navigation.timeout','cost.context'})
 COUNTERS.update({'instruction_chars','tool_chars','history_chars','project_chars'})
+EVENTS.update({'chat.local_focus','outcome.pending','outcome.rechecked','outcome.unconfirmed',
+               'navigation.first_delta','navigation.tool_ready'})
 EVENTS.update({'route.request','route.applied','route.paused','cost.usage','cost.missing'})
 COUNTERS.update({'input_tokens','output_tokens','cached_tokens','write_tokens','long_writes'})
 COUNTERS.update({'pending_tools','shortened','saved'})

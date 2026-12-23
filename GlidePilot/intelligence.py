@@ -8,7 +8,7 @@ COMPLEX = re.compile(
     r"\b(debug\w*|diagnos\w*|troubleshoot\w*|investigat\w*|implement\w*|"
     r"refactor\w*|architect\w*|optimi[sz]\w*|analy[sz]\w*|research|audit|"
     r"compare|strateg\w*|root cause|why did|fix|failed|broken|still (?:can.t|won.t|doesn.t)|"
-    r"merge|deploy|publish|delete|purchase|payment|permissions?|passwords?|security)\b", re.I)
+    r"merge|deploy|publish|purchase|payment|permissions?|passwords?|security)\b", re.I)
 # Don't escalate on a conjunction or an arbitrary four-word caption. Wait
 # for a meaningful goal. Unknown short requests start on the routine model.
 MULTI = re.compile(
@@ -24,13 +24,36 @@ FOLLOW = re.compile(
     r"proceed|do it|try again|carry on|that one|no|correct|thanks?|thank you)[ .,!]*$", re.I)
 
 
+REMOVAL = re.compile(r"\b(?:delete|remove|tear down|decommission)\b",re.I)
+HIGH_IMPACT = re.compile(
+    r"\b(?:prod(?:uction)?|shared|live|customer\w*|database\w*|backup\w*|subscription\w*|"
+    r"tenant\w*|account\w*|entire|all|everything|permanently|irreversible|bulk|recursive\w*|"
+    r"dependencies|except|unless|unsure|uncertain|resource groups?)\b",re.I)
+EDIT = re.compile(r"^(?:please )?(?:remove|delete) (?:the |this |that )?"
+                  r"(?:last |first |selected )?(?:word|letter|character|comma|space|sentence)[.! ]*$",re.I)
+BACKCHANNEL = re.compile(r"^(?:(?:h+m+|u+h+|um+|yes|no|yeah|okay|ok|right|sure|well|so)\b[\s.,!?]*)+$",re.I)
+STATUS = re.compile(r"^(?:(?:ok(?:ay)?|so|and|now|then|well)[, ]+)*"
+                    r"(?:(?:is |are |has )?(?:it|that|this|they)(?:['’]s| is| are)? )?"
+                    r"(?:all |still )?(?:done|finished|complete|completed|pending|running|in progress)"
+                    r"(?: now| yet)?[.?! ]*$",re.I)
+
+
 def classify(text):
     """None leaves the current task's model in place during incomplete speech."""
-    text = text.strip()
+    text = text.strip().lstrip('.,!? ')
+    if BACKCHANNEL.fullmatch(text):
+        return None
     if not text or FOLLOW.fullmatch(text) or cue(text) in ('reaffirm','stop','mute','clip_end','question'):
+        return None
+    if STATUS.fullmatch(text):
         return None
     if COMPLEX.search(text) or len(text.split()) >= 45:
         return ASTRA
+    if REMOVAL.search(text):
+        # A model choice grants no authority. Keep a scoped operation on
+        # one worker across synonymous corrections and reserve Astra for risk.
+        if EDIT.fullmatch(text):return TERRA
+        return ASTRA if HIGH_IMPACT.search(text) else SOL
     if (MULTI.search(text) or SEQUENCE.search(text) or len(text.split()) > 15
             or len(SIMPLE.findall(text)) >= 2):
         return SOL
@@ -73,6 +96,11 @@ class Router:
             return
         self.tail = (self.tail + delta)[-1600:]
         model = classify(self.tail)
+        # Do not move a production operation down a tier on "remove it"
+        # after a clarification. A new specific request still routes normally.
+        if (model==SOL and self.inherited==ASTRA and REMOVAL.search(self.tail)
+                and re.search(r"\b(?:it|that|those|them|continue|proceed)\b",self.tail,re.I)):
+            model=ASTRA
         if self.recovering and model != ASTRA:
             return
         if model == ASTRA:
@@ -86,7 +114,8 @@ class Router:
         # Keep a complex clarification on its existing worker until a
         # concrete new command. Never bounce on every streaming fragment.
         if (self.inherited != TERRA and model == TERRA and
-                not SIMPLE.search(self.tail) and cue(self.tail) == 'followup'):
+                not SIMPLE.search(self.tail) and not EDIT.fullmatch(self.tail.strip()) and
+                (cue(self.tail) == 'followup' or re.match(r'^\s*(?:why not|no[ ,]|i meant|yes[ ,]|continue\b)',self.tail,re.I))):
             self.desired = self.inherited
             return
         # Do not upgrade for a dangling connector or a partial second verb.
@@ -99,7 +128,8 @@ class Router:
             self.desired = model
             # Coalesce fragments without delaying a response or a tool result.
             self.due = now + (0 if model == ASTRA else .16)
-        if model == SOL and not MULTI.search(self.tail) and not SEQUENCE.search(self.tail):
+        if (model == SOL and not MULTI.search(self.tail) and not SEQUENCE.search(self.tail)
+                and not REMOVAL.search(self.tail)):
             self.due = now + .45
         if model == TERRA and self.inherited != TERRA:
             self.due = now + (.16 if SIMPLE.search(self.tail) else .45)
@@ -140,8 +170,7 @@ class Router:
             self.corrected_schema = True
             self.call.log('route.local', reason=reason)
             return
-        if (self.failures == 1 and reason in ('changed_pixels', 'stale_frame')
-                and self.current == self.desired == TERRA):
+        if self.failures == 1 and reason in ('changed_pixels','stale_frame','changed_focus'):
             self.call.log('route.local', reason=reason)
             return
         if not self.boosted:

@@ -373,7 +373,8 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
             "After a view group click, key cmd+a, type, then key tab to advance or enter to submit if requested. Use Frontmost for keys. "
             "Click moves the pointer. Skip point unless inspecting hover. Combine known visible points. "
             "Never start input sequences with observe. Each input returns a fresh view. "
-            "End with magnify for a close-up, including after activate_control, inspect_controls, search_field or navigate. "
+            "A click in Detail returns a fresh close-up at the same scale. Omit magnify unless moving the crop. "
+            "For a different close-up append magnify after input, activate_control, inspect_controls, search_field or navigate. "
             "Only if both views are essential, "
             "end with observe then magnify for one combined result. Detail remains active. "
             "Stop before any unseen target, dialog or uncertain effect. Never guess hidden controls.")
@@ -423,6 +424,7 @@ class DesktopSource:
         self.timed_out_turn=None
         self.first_input=False
         self.first_tool=False
+        self.first_delta=None
         self.action_model=None
         self.spend_alert=False
         self.quick=None
@@ -677,6 +679,7 @@ class DesktopSource:
         self.waiting_since=None
         self.first_frames=self.recent_frames
         self.first_input=self.first_tool=False
+        self.first_delta=None
         self.last_return=None
         self.navigating.clear()
         self.inventory=None
@@ -799,6 +802,7 @@ class DesktopSource:
         c.send(event)
         c.send({'type':'response.create'})
         self.last_return=time.monotonic()
+        self.first_delta=None
         if (self.goal and self.first_tool and self.tool_turn==self.input_turn and
                 outcome!='cancelled' and not self.cancel.is_set()):
             self.gap_since=self.last_return
@@ -821,7 +825,7 @@ class DesktopSource:
             await asyncio.sleep(.02)
             if self.latest and self.latest[0]>=started+.04:return
 
-    async def observe_result(self,args,gen,seq,identity,outcome,result,current,*,overview=False):
+    async def observe_result(self,args,gen,seq,identity,outcome,result,current,*,overview=False,require_image=False):
         # Do not rely on the upstream video sampler to pick a post-action frame.
         previous,self.view=self.view,None
         include_context=args['kind']!='observe'
@@ -1010,6 +1014,7 @@ class DesktopSource:
                         and kind==settle_kind=='magnify' and outcome=='observed'
                         and previous.keyboard==view.keyboard and previous.rows==view.rows
                         and not await asyncio.to_thread(visual.desktop_changed,previous,view))
+        if require_image:duplicate=False
         if reuse_overview:
             overview=False
             basis+=' Full screen unchanged from the previous overview. New Detail is active.'
@@ -1099,6 +1104,11 @@ class DesktopSource:
                 event in ('response.output_text.delta','response.function_call_arguments.delta')
                 and e.get('delta')):
             self.last_delta=time.monotonic()
+            start=self.last_return if self.first_tool else self.delegated_at
+            if self.goal and start is not None and self.first_delta is None:
+                self.first_delta=self.last_delta
+                self.log('navigation.first_delta',generation=gen,
+                         duration_ms=int((self.last_delta-start)*1000))
         if event!='response.output_item.done':return
         if self.timed_out_turn is not None and self.timed_out_turn==self.input_turn and gen==self.generation:
             self.log('delegation.stale',generation=gen)
@@ -1119,6 +1129,9 @@ class DesktopSource:
         if item.get('type')=='message' and item.get('role')=='assistant':
             for part in item.get('content') or []:
                 if isinstance(part,dict) and part.get('type')=='output_text':
+                    if (self.goal and gen==self.generation and not self.cancel.is_set()
+                            and hasattr(c,'pending_report')):
+                        c.pending_report(part.get('text'))
                     if self.detailed():
                         self.log('backend.message',kind='assistant',generation=gen,message=part.get('text'))
                     if (self.goal and gen==self.generation and not self.cancel.is_set()
@@ -1140,6 +1153,10 @@ class DesktopSource:
             return
         self.calls.add(identity)
         seq=len(self.calls)
+        if self.goal and self.first_delta is not None and gen==self.generation:
+            self.log('navigation.tool_ready',generation=gen,seq=seq,
+                     duration_ms=int((time.monotonic()-self.first_delta)*1000))
+            self.first_delta=None
         detail={'arguments':item.get('arguments')} if self.detailed() else {}
         if 'project_' in str(item.get('arguments','')):
             detail={}
@@ -1339,6 +1356,11 @@ class DesktopSource:
             if (kind=='finish_task' and chat is not None and chat.unconfirmed(self.input_turn) is True):
                 kind='task_blocked'
                 args=dict(args,text='Delivery is unconfirmed. Inspect the original thread. Do not resend.')
+            if (kind=='finish_task' and self.goal and hasattr(c,'needs_check')
+                    and c.needs_check() is True):
+                self.log('outcome.unconfirmed',generation=gen,seq=seq)
+                kind='task_blocked'
+                args=dict(args,text='Pending result. No fresh status check. Do not repeat the operation.')
             draft_only=kind=='finish_task' and chat is not None and chat.draft_only(self.input_turn) is True
             if draft_only:
                 args=dict(args,text='Verified a draft only. No message was sent.')
@@ -1411,6 +1433,9 @@ class DesktopSource:
                     if kind=='session_log' and self.recording is not None:
                         result+=' '+self.recording.status
                     outcome,reason=outcome_for(result)
+                    if (self.goal and kind=='sequence' and outcome=='blocked' and
+                            'steps completed. Step 1: The visible target changed. No input sent.' in result):
+                        reason='changed_pixels'
                 except Exception as exc:
                     self.log('action.exception',exc=exc,seq=seq)
                     reason=classify(exc)['reason']
@@ -1425,7 +1450,10 @@ class DesktopSource:
                 if current() and self.screen is not None and kind!='session_log' and (not kind.startswith('file_') or kind in ('file_open','file_reveal')):
                     if self.visual:
                         try:
-                            image_event=await self.observe_result(args,gen,seq,item['call_id'],outcome,result,current,overview=overview)
+                            check=(kind in ('observe','magnify') and self.goal and
+                                   hasattr(c,'needs_check') and c.needs_check() is True)
+                            image_event=await self.observe_result(args,gen,seq,item['call_id'],outcome,result,current,
+                                                                  overview=overview,require_image=check)
                         except RepeatedView:
                             finish=True
                             self.refusals=3
@@ -1492,6 +1520,10 @@ class DesktopSource:
         else:
             self.report('blocked' if outcome=='blocked' else 'action',status_text(outcome,reason,result))
         self.return_tool(c,item['call_id'],seq,outcome,result,image_event)
+        if (self.goal and kind in ('observe','magnify') and outcome=='observed'
+                and image_event and isinstance(image_event['item']['output'],list)
+                and current() and hasattr(c,'rechecked')):
+            c.rechecked(seq)
         if kind=='finish_task' and outcome=='completed' and self.goal and hasattr(c,'task_finished'):
             c.task_finished(self.input_turn,gen)
 

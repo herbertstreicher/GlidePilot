@@ -144,6 +144,15 @@ def identify(d,w,win,point=None,pinned=None,*,clicked=False,log=None):
     ax=d.ax
     app=ax.AXUIElementCreateApplication(w.pid)
     field=attribute(ax,app,'AXFocusedUIElement')
+    if field is None and codex(d,w.pid):
+        # If Codex omits application focus, accept window focus only for
+        # a positively focused editor in the already verified window.
+        # A missing application attribute alone never authorizes typing.
+        candidate=attribute(ax,win,'AXFocusedUIElement')
+        if (candidate is not None and attribute(ax,candidate,'AXRole') in NATIVE+RICH
+                and attribute(ax,candidate,'AXFocused')==True):
+            field=candidate
+            if log:log('chat.local_focus')
     if field is None:return None,'missing_field'
     if attribute(ax,field,'AXRole') in ('AXWebArea','AXGroup') and (point or pinned is not None):
         # Chromium may expose the web document as application focus while the
