@@ -39,9 +39,17 @@ def scroll_unchanged(before, after):
     box = diff.getbbox()
     if not box:
         return True
+    # TextEdit antialiases a two-pixel stroke across up to nine pixels
+    # during a blink. Only suppress that fringe inside a caret-sized area.
+    # Changes elsewhere, even faint ones, still count as movement.
+    if box[2]-box[0] > 12 or box[3]-box[1] > 30:
+        return False
+    a, b, diff = a.crop(box), b.crop(box), diff.crop(box)
+    peak = max(hi for _,hi in diff.getextrema())
+    stroke = diff.point(lambda value: 255 if value > peak//5 else 0)
     # A blinking caret changes one thin, continuous vertical strip. Even
     # a tiny glyph scrolling one line leaves separate old and new marks.
-    left, top, right, bottom = box
+    left, top, right, bottom = box = stroke.getbbox()
     width, height = right-left, bottom-top
     if width > 4 or not max(4, 3*width) <= height <= 24:
         return False

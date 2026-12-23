@@ -227,6 +227,18 @@ class Desktop(unittest.TestCase):
             self.assertIn('No visible change',out['content'][0]['text'])
             self.assertFalse(same_region(before,replace(before,pixels=self.f.v.image)))
 
+    def test_scroll_textedit_caret_fade_with_faint_edges(self):
+        self.api.call('desktop_observe',{})
+        before = self.f.s.view
+        for contrast in (53,103,156,209):
+            after = replace(before, pixels=before.pixels.copy())
+            after.pixels.paste('#fdfdfd',(58,400,67,418))
+            after.pixels.paste((255-contrast,)*3,(62,402,64,416))
+            self.assertTrue(mcp_desktop.scroll_unchanged(before,after))
+            self.assertTrue(mcp_desktop.scroll_unchanged(after,before))
+            after.pixels.paste('#fdfdfd',(200,403,202,405))
+            self.assertFalse(mcp_desktop.scroll_unchanged(before,after))
+
     def test_scroll_moved_pointer_in_overview_and_detail(self):
         from display_capture import DesktopCapture
         screen = self.f.s.screen = Mock(spec=DesktopCapture)
