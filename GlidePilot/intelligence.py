@@ -127,7 +127,8 @@ class Router:
             return
         # More reasoning cannot tell which of two overlapping windows owns
         # the keyboard. Reconcile locally and retain the existing retry limit.
-        if reason == 'changed_window':
+        # A different worker cannot supply missing native identity evidence.
+        if reason in ('changed_window','thread_mismatch','thread_separator','thread_missing','thread_conflict'):
             self.call.log('route.local', reason=reason)
             return
         self.failures += 1

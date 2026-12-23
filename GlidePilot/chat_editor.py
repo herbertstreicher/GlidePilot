@@ -27,7 +27,9 @@ REASONS = {
     'editor_covered':'The target point does not hit the focused editor.',
     'editor_changed':'A different editor now has focus.',
     'secure_input':'Secure keyboard entry is active.',
-    'thread_mismatch':'Cannot verify that thread. Check the exact title including punctuation.',
+    'thread_mismatch':'Thread title differs. Check the exact visible title and window reference.',
+    'thread_missing':'No named window or selected conversation verified. Inspect the visible thread. Do not guess another title.',
+    'thread_conflict':'Window and Accessibility titles disagree. Inspect the intended conversation before proceeding.',
     'inactive_thread':'The active window or selected thread changed during verification.',
     'stale_editor':'The composer image changed. Inspect a fresh view before typing.',
     'unknown_value':'Unable to verify the current editor text.',
@@ -296,7 +298,7 @@ def codex_text(s,b,focused,cancel,existing,guard):
             if (cancel.is_set() or not guard() or secure_input() or d.foreground()[0]!=b.pid
                     or attribute(ax,app,'AXFocusedWindow')!=b.win
                     or (attribute(ax,app,'AXFocusedUIElement')!=b.field and not focused())
-                    or not still_selected(ax,b.win,b.thread) or _unsafe(ax,b.field)
+                    or not still_selected(d,b.win,b.thread) or _unsafe(ax,b.field)
                     or attribute(ax,b.field,'AXSelectedText') not in (None,'') or cancel.is_set()):
                 return 'editor_changed'
             q.CGEventPostToPid(b.pid,down)

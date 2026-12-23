@@ -2,10 +2,10 @@
 
 | Platform | Source in this checkout | Existing download |
 | --- | --- | --- |
-| Apple Silicon, macOS 14+ | [0.11.3 build 67](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
+| Apple Silicon, macOS 14+ | [0.11.3 build 68](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
 | Windows 11 x64 | [Windows preview, build 44](windows/README.md) · [Build and test](windows/BUILD.md) | [Preview 2](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-windows-preview.2) |
 
-For Demo mode, recording, project memory, task memory and conversation search, use the Mac build 67 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
+For Demo mode, recording, project memory, task memory and conversation search, use the Mac build 68 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
 
 **Control your desktop by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
 
@@ -19,7 +19,9 @@ We want to hear from people who rely on voice or alternative input every day. Te
 
 Good places to start include keyboard and VoiceOver access to **End & mute**, handling natural pauses without losing a task, and checking that an edit took effect across different display sizes. See [contribution ideas and test instructions](CONTRIBUTING.md).
 
-## Mac build 67 in this checkout
+## Mac build 68 in this checkout
+
+GlidePilot can focus a Codex window, verify the named conversation and draft in one call. A separate action handles sending. Auto keeps title corrections on the current model. A clear, arithmetic expression and submit sequence in Apple Calculator uses its keypad.
 
 [Auto](GlidePilot/README.md#live-action-model) selects an action model locally as you speak. For recovery, Auto can keep routine corrections on Terra and step through Sol before Astra. You can also keep one model for the whole session. An optional estimated $2 alert is available under **Session**.
 
@@ -74,7 +76,7 @@ Use **Start sharing** for open-ended work. Live can now group up to four navigat
 
 ## Download the Mac app
 
-These steps install the older build 40 archive. For build 67, use a checkout containing [the build 67 version file](GlidePilot/app_version.py) and follow the source instructions below.
+These steps install the older build 40 archive. For build 68, use a checkout containing [the build 68 version file](GlidePilot/app_version.py) and follow the source instructions below.
 
 1. Download **GlidePilot-0.11.3-build40-Apple-Silicon.zip** from [GitHub Releases](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-build40). Requires Apple Silicon and macOS 14 or later. No separate Python installation or build is needed.
 2. Unzip the archive and move the entire GlidePilot folder to Applications. Open **GlidePilot.app**. The app is signed locally and has no Apple notarization. If macOS blocks the launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only proceed if you trust the download.
@@ -83,7 +85,7 @@ These steps install the older build 40 archive. For build 67, use a checkout con
 
 ## Run from source
 
-Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime. From the repository root, confirm that `GlidePilot/app_version.py` contains `MAC_BUILD = 67` before following the build 67 guide.
+Use an Apple Silicon Mac running macOS 14 or later, Git and Python 3.12 with Tk. The steps below are for development. The Mac download includes its own Python runtime. From the repository root, confirm that `GlidePilot/app_version.py` contains `MAC_BUILD = 68` before following the build 68 guide.
 
 ```sh
 python3.12 -c 'import tkinter'

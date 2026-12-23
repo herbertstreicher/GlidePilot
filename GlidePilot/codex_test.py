@@ -3,7 +3,7 @@ import time
 from types import SimpleNamespace
 
 import chat_editor
-from chat_route import Chat
+from chat_route import Chat, native_title
 from display_map import DesktopMap, stable
 from visual_loop import focus, hit, stack
 from window_index import WindowIndex, attribute
@@ -33,7 +33,7 @@ def check(driver,point,cancel,log,deadline):
     if not valid():return 'Keep the message box visible and uncovered.'
     ax=d.ax
     win=attribute(ax,ax.AXUIElementCreateApplication(pid),'AXFocusedWindow')
-    name=attribute(ax,win,'AXTitle')
+    name=native_title(d,pid,wid) or attribute(ax,win,'AXTitle')
     if not name:return 'No conversation title available.'
     controls=SimpleNamespace(s=source,windows=index)
     chat=Chat()

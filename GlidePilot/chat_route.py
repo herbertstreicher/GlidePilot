@@ -2,6 +2,7 @@
 from collections import deque
 from dataclasses import dataclass
 import re
+import unicodedata
 import chat_editor
 import time
 
@@ -26,7 +27,7 @@ def chat_app(d, pid, name=''):
 
 
 def title(value):
-    text=' '.join(value.split()) if isinstance(value,str) else ''
+    text=unicodedata.normalize('NFC',' '.join(value.split())) if isinstance(value,str) else ''
     return re.sub(r'\s+[-–—|] (ChatGPT|Codex)$','',text,flags=re.I).casefold()
 
 
@@ -50,9 +51,28 @@ def nodes(ax, root, valid, budget=.32):
             queue.extend(reversed(list(children or ())[-120:]))
 
 
-def still_selected(ax,win,token):
+GENERIC=('', 'chatgpt', 'codex')
+
+
+def native_title(d,pid,wid):
+    # WindowServer can expose a named Codex window when AX only names the app.
+    # Never attach the title to the inventory, a tool result or a log.
+    for row in d.windows():
+        if (row.get('kCGWindowNumber')==wid and row.get('kCGWindowOwnerPID')==pid
+                and row.get('kCGWindowLayer')==0 and row.get('kCGWindowAlpha',1)>0):
+            name=title(row.get('kCGWindowName'))
+            if name not in GENERIC:return name
+    return ''
+
+
+def still_selected(d,win,token):
+    ax=d.ax
     name=title(attribute(ax,win,'AXTitle'))
     doc=str(attribute(ax,win,'AXDocument') or '')
+    if token[0]=='native':
+        _,pid,wid,expected,old_doc=token
+        return (doc==old_doc and (name in GENERIC or name==expected)
+                and native_title(d,pid,wid)==expected)
     if token[0]=='window':return token==('window',name,doc)
     _,node,expected,url,old_doc=token
     return (name in ('','chatgpt','codex') and doc==old_doc
@@ -61,23 +81,30 @@ def still_selected(ax,win,token):
             and title(label(ax,node))==expected and str(attribute(ax,node,'AXURL') or '')==url)
 
 
-def identity(ax,win,expected,valid):
+def identity(d,w,win,expected,valid):
     """A bare app title, editable text and arbitrary message content are never thread IDs."""
-    if not expected or expected in ('chatgpt','codex','new chat','new thread','untitled'):
-        return None
+    if expected in (*GENERIC,'new chat','new thread','untitled'):
+        return None,'thread_missing'
+    ax=d.ax
     name=title(attribute(ax,win,'AXTitle'))
     doc=str(attribute(ax,win,'AXDocument') or '')
-    if name==expected:
-        return ('window',name,doc)
-    if name not in ('','codex','chatgpt'):
-        return None
+    native=native_title(d,w.pid,w.wid) if chat_editor.codex(d,w.pid) else ''
+    if native and name not in GENERIC and name!=native:
+        return None,'thread_conflict'
+    if native==expected:return ('native',w.pid,w.wid,expected,doc),None
+    if name==expected:return ('window',name,doc),None
+    actual=native or name
+    if actual not in GENERIC:
+        if actual.replace(' · ',' - ')==expected.replace(' · ',' - '):
+            return None,'thread_separator'
+        return None,'thread_mismatch'
     for node,role in nodes(ax,win,valid):
         if role not in ('AXRow','AXLink','AXTab','AXListItem','AXButton'):continue
         if not (attribute(ax,node,'AXSelected') or attribute(ax,node,'AXCurrent') in ('page',True)):
             continue
         if title(label(ax,node))==expected:
-            return ('selected',node,expected,str(attribute(ax,node,'AXURL') or ''),doc)
-    return None
+            return ('selected',node,expected,str(attribute(ax,node,'AXURL') or ''),doc),None
+    return None,'thread_missing'
 
 
 def send_button(d,w,win,field,valid):
@@ -152,7 +179,7 @@ class Chat:
         ax=d.ax
         app=ax.AXUIElementCreateApplication(pid)
         return (d.foreground()[0]==pid and attribute(ax,app,'AXFocusedWindow')==b.win
-                and near(rect(ax,b.win),box) and still_selected(ax,b.win,b.thread))
+                and near(rect(ax,b.win),box) and still_selected(d,b.win,b.thread))
 
     def draft_only(self,turn):
         b=self.bound
@@ -232,13 +259,10 @@ class Chat:
             return blocked('window_geometry')
         b=self.bound
         name=title(args['text']) if kind=='chat_check' and args['text'] else (b.name if b else '')
-        token=identity(ax,win,name,valid)
-        if not token:
-            # Report the typography issue, never silently accept a different identity.
-            actual=title(attribute(ax,win,'AXTitle'))
-            if actual!=name and actual.replace(' · ',' - ')==name.replace(' · ',' - '):
-                return blocked('thread_separator')
-            return blocked('thread_mismatch')
+        token,reason=identity(d,w,win,name,valid)
+        if not token:return blocked(reason)
+        if kind=='chat_check':
+            s.log('chat.identity',state=token[0],generation=s.generation)
         target=(s.generation,w.pid,w.wid,w.ref,w.box,win,token)
         if recovery:
             # Two pre-input misses earn one final check only after a newer,
@@ -257,7 +281,7 @@ class Chat:
             elif d.front_window(w.pid)!=(w.wid,w.box):lost='window_geometry'
             elif attribute(ax,app,'AXFocusedWindow')!=win:lost='window_focus'
             elif pending_sheet(ax,win):lost='modal_sheet'
-            elif not still_selected(ax,win,token):lost='thread_mismatch'
+            elif not still_selected(d,win,token):lost='thread_mismatch'
             elif not valid():lost='inactive_thread'
             else:lost=None
             return lost is None

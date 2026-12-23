@@ -104,6 +104,24 @@ def run(controls,args,cancel,deadline,valid,*,bound_window=None):
         s.view=view
     if bound_window is None and (not s.view or s.view.generation!=generation or s.view.keyboard!=anchor):
         return 'No recent display frame. Inspect the front window first.'
+    # Calculator has no editable field. Use its PID-bound keypad only for
+    # the exact clear, arithmetic, evaluate operation the model requested.
+    steps=args['steps']
+    if (getattr(d,'platform',None)!='windows' and args['submit'] and
+            [a['kind'] for a in steps]==['key','type','key'] and
+            steps[0]['text']=='escape' and steps[2]['text']=='enter'):
+        from calculator_input import calculate,is_calculator
+        from direct_actions import expression
+        value=steps[1]['text']
+        if value and expression(value)==value and is_calculator(d,frame.target_pid):
+            if not current():return 'Focus changed. No keys sent.'
+            try:
+                calculate(d,frame,value,current)
+            except Exception as exc:
+                s.log('action.exception',exc=exc)
+                return 'Stopped. Calculator input uncertain. Inspect the display before continuing.'
+            s.log('keyboard.sequence',count=len(steps))
+            return 'Delivered Calculator keypad sequence. Verify the displayed result.'
     field=None
     for i,step in enumerate(args['steps']):
         def interrupted(reason):

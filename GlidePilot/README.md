@@ -1,6 +1,6 @@
-# GlidePilot 0.11.3 build 67 for macOS
+# GlidePilot 0.11.3 build 68 for macOS
 
-> [Run build 67 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 68 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
 
 ## Temporary microphone mute and goal continuity
 
@@ -117,6 +117,8 @@ Check the start button for **with control** or **view only** before sharing. The
 Before starting a session, choose **Session → Let the model edit and send chats directly** to let the model use clicks, shortcuts, direct typing and Return in Codex and ChatGPT. The choice is saved on this Mac. **When enabled, the model can overwrite an existing draft and send a message without asking for confirmation.** Nearby speech or a model mistake can cause unintended changes. Turn the option off to restore the chat restrictions and **Replace once** prompt. End & mute still stops sharing and control. The local typing test stays draft-only.
 
 In direct mode the model may also use the structured chat tools below for text readback. When a structured send cannot identify a unique Send button, it can use Return once in the focused editor. A previous matching message is reported separately. The app records the selected method in the local journal. A direct click or key event confirms only input delivery. Check for the outgoing message.
+
+A named Codex draft can focus the same window, check the conversation and stage text in one action call. GlidePilot checks the title macOS reports for that process and window against Accessibility. A generic app label can be resolved using the window title. Conflicting named titles stop the transaction. The diagnostic event records which source matched without adding title text. Detailed action logging can still include the requested title and message.
 
 With direct mode off, Live with **Control my Mac** enabled checks the active Codex or ChatGPT window, conversation title and focused message field before drafting. It can check and draft in one call. Sending requires a separate step that checks the thread and exact draft again. If macOS cannot identify the thread, editor or Send button, GlidePilot stops. It does not fall back to global typing or Return.
 
@@ -290,7 +292,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 67` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 68` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -431,7 +433,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 67 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 68 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

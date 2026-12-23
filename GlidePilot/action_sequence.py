@@ -45,14 +45,22 @@ def parse(raw):
         steps = steps[:-2] + steps[-1:]
         if len(steps) == 1:
             return dict(steps[0],overview=True)
+    if [step['kind'] for step in steps]==['goal_check','observe']:
+        return dict(steps[0],with_view=True)
     if [step['kind'] for step in steps]==['session_log','observe']:
         return dict(kind='log_view',log=steps[0],view=steps[1])
     # One round trip for validation and staging. Submission always requires
     # another decision after the model has received the draft image.
-    if [step['kind'] for step in steps]==['chat_check','chat_draft']:
-        check,draft=steps
+    kinds=[step['kind'] for step in steps]
+    if kinds in (['chat_check','chat_draft'],['focus_window','chat_check','chat_draft']):
+        check,draft=steps[-2:]
         if not check['text'].strip() or check['app']!=draft['app']:raise ValueError
-        return dict(kind='chat_prepare',check=check,draft=draft)
+        plan=dict(kind='chat_prepare',check=check,draft=draft)
+        if len(steps)==3:
+            # Focus invalidates every point from the earlier view.
+            if steps[0]['app']!=check['app'] or check['x'] or check['y']:raise ValueError
+            plan['focus']=steps[0]
+        return plan
     # Validate the entire decision before sending even the first event.
     groups = []
     i = 0

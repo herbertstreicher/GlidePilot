@@ -314,11 +314,12 @@ def config(actions,model=None,custom_instructions="",*,model_chat=False):
             'or record_display alone only for an explicit entire screen ("Display N" with exact layout ID). '
             'Ask if unclear. Require local confirmation. Never switch scope, use the overlay or retry a decline. '
             'Check recording_status before dependent work. stop_recording saves. Both use Frontmost. '
-            'For current diagnostics or access checks use session_log Frontmost (local counters and path), '
-            'optionally then observe. Never copy a growing journal, operate GlidePilot or infer global permission loss '
-            'from a rejected target. Avoid polling unchanged views. Use active @ref for mac_keyboard with multiple windows. '
+            'For diagnostics or access use session_log Frontmost (local counters and path), '
+            'optionally then observe. Never copy growing journals, operate GlidePilot or infer permission loss '
+            'from one rejection. Avoid polling. With multiple windows use active @ref for mac_keyboard. '
             'Codex may appear as ChatGPT. Stay in the intended thread. Inspect exact title (including ·) and newest message. '
             'Pair named chat_check and exact chat_draft even for grey suggestions or a prior draft. '
+            'Prefix with focus_window if needed (same ref, zeros). '
             'Never send an older test. Click separately. ')
         if model_chat:
             live+=(' The action model controls Codex and ChatGPT directly. It may edit existing drafts without a local prompt '
@@ -799,6 +800,10 @@ class DesktopSource:
         previous,self.view=self.view,None
         include_context=args['kind']!='observe'
         settle_kind=args['kind']
+        if settle_kind=='goal_check':
+            # Only an explicit paired observation enters this path.
+            args=dict(kind='observe')
+            settle_kind='observe'
         if args['kind']=='sequence':
             # Select the terminal view only. Intermediate images never enter the channel.
             steps=args['groups']
@@ -1122,7 +1127,8 @@ class DesktopSource:
             self.refusals=0
         if kind in ('observe','magnify','inspect_controls','session_log'):return False
         if outcome=='blocked' and reason in ('stale_frame','changed_pixels','changed_window',
-                                            'changed_focus','unverified','covered','target_access','system_access'):
+                                            'changed_focus','unverified','covered','target_access','system_access',
+                                            'thread_mismatch','thread_separator','thread_missing','thread_conflict'):
             self.refusals+=1
             if self.refusals>=3 or result.startswith('Stopped. Chat retry limit'):
                 self.refusals=3
@@ -1202,7 +1208,7 @@ class DesktopSource:
             kind=args['kind']
             self.log('action.plan',seq=seq,kind=kind,generation=gen)
             if kind in ('goal_check','recall_history','project_lookup','project_note'):
-                # No desktop input or capture. Never copy retrieved speech into another journal.
+                # No input. Only an explicit observation requests a screen image.
                 if kind in ('project_note','project_lookup'):
                     outcome,result=await self.project_request(kind,args['text'],current)
                 elif kind=='recall_history':
@@ -1224,10 +1230,19 @@ class DesktopSource:
                 else:
                     outcome,result='blocked','Goal context unavailable.'
                 if not current():return
+                if kind=='goal_check' and args.get('with_view') and self.visual and outcome=='observed':
+                    try:
+                        image_event=await self.observe_result(args,gen,seq,item['call_id'],outcome,result,current)
+                    except RepeatedView:
+                        result+=' Unchanged view. Stop polling.'
+                    except Exception as exc:
+                        self.log('capture.error',exc=exc)
+                    if not current():return
+                    if not image_event:result+=' No fresh image available.'
                 self.pending.pop(item['call_id'],None)
                 self.log('action.result',seq=seq,result=outcome,reason='ok' if outcome=='observed' else 'unavailable',
                          duration_ms=int((time.monotonic()-start)*1000))
-                self.return_tool(c,item['call_id'],seq,outcome,result,private=kind!='goal_check')
+                self.return_tool(c,item['call_id'],seq,outcome,result,image_event,private=kind!='goal_check')
                 return
             chat=getattr(self.controls,'chat',None)
             if (kind=='finish_task' and chat is not None and chat.unconfirmed(self.input_turn) is True):
@@ -1281,7 +1296,8 @@ class DesktopSource:
                     # Never rebase an input onto unseen pixels. Return a fresh view
                     # instead, and count failures across observe/magnify detours.
                     needs_view=kind in (*visual.POINTERS,'type','key','keyboard','visual_type','sequence',
-                                        'drag','chat_prepare','chat_draft','chat_send')
+                                        'drag','chat_draft','chat_send')
+                    if kind=='chat_prepare':needs_view=bool(args['check']['x'] or args['check']['y'])
                     if kind=='session_log' and self.quick is not None:
                         selected=self.quick.for_view(self.input_turn,kind)
                         if selected:self.log('decisions.route',kind=selected,generation=gen)
@@ -1450,6 +1466,10 @@ def status_text(outcome,reason,result):
     return result.split(' Visible controls')[0].split(' Windows front to back')[0][:124]
 
 def outcome_for(result):
+    if result.startswith('Focus check stopped. '):
+        from chat_editor import REASONS
+        for code in ('thread_mismatch','thread_separator','thread_missing','thread_conflict'):
+            if result.startswith('Focus check stopped. '+REASONS[code]):return 'blocked',code
     if result.startswith('File error '):return 'blocked',result.split()[2].rstrip('.')
     if result.startswith('Target blocked.') or (result.startswith('Stopped.') and 'Target blocked.' in result):
         return 'blocked','target_access'

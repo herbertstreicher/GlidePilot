@@ -36,12 +36,12 @@ if not host.WINDOWS:
     PROPS['text']['description']+=(' Use record_window alone on an active @window to request local video-only capture. '
         'Use record_display alone with app "Display N" for one entire display. N must be its actual display ID. '
         'Use recording_status or stop_recording alone with Frontmost. All recording calls take empty text and zero numbers. '
-        ' Chat actions use app @window. Use zero numbers except chat_check may include x,y in Screen coordinates inside the visibly focused message editor. Only chat_check + chat_draft may be grouped for chat. '
+        ' Chat uses @window, zeros. Pair chat_check + chat_draft, optionally prefixed by focus_window on that ref. Without focus, chat_check may specify Screen x,y inside the visibly focused composer. '
         'chat_check takes exact visible thread title or empty to refresh a pinned thread. '
         'chat_draft takes a new message, chat_send takes empty text. session_log uses Frontmost and empty text, alone or followed by observe.'
         ' recall_history alone uses Frontmost, zero numbers and up to 140 characters of topic keywords, '
         'optionally with last night, yesterday, today or YYYY-MM-DD. Only for requested conversation recall.'
-        ' goal_check alone uses Frontmost, zero numbers and empty text to recall a session goal, or up to 140 characters '
+        ' goal_check alone or followed by observe uses Frontmost, zero numbers and empty text to recall a session goal, or up to 140 characters '
         'to update the objective and limits. Omit private details, message bodies and commands.'
         ' For type, chat_draft and visual_type use 1–4096 printable characters on one line. '
         'visual_type must be the only action. Set x,y inside the visibly focused custom editor on Screen or Detail. '
@@ -284,9 +284,29 @@ class Controls:
         if isinstance(args,dict) and args.get('kind')=='chat_prepare':
             check,draft=args['check'],args['draft']
             if self.chat.bound:self.chat.bound.send_turn=None
-            if (not valid() or not s.view or s.view.generation!=s.generation
-                    or s.view.keyboard!=visual.focus(d)):
-                return 'No recent display frame. Check the active window in the refreshed image.'
+            if not valid() or not s.visual:return 'No action authorized.'
+            gen=s.generation
+            target=self.windows.resolve(check['app'],matches)
+            if not target or not chat_route.chat_app(d,target.pid,target.name):
+                return 'Focus changed. Observe the intended chat window again.'
+            anchor=(target.pid,(target.wid,target.box))
+            if 'focus' in args:
+                if not d.input_allowed() or getattr(d,'target_only',False):return 'No action authorized.'
+                result=self.run_step(args['focus'],cancel,deadline,guard)
+                if not result.startswith('Verified focus window'):return result
+            if not valid() or s.generation!=gen or visual.focus(d)!=anchor:
+                return 'No recent display frame. Focus the intended window first.'
+            if (not s.view or s.view.generation!=gen or s.view.keyboard!=anchor
+                    or time.monotonic()-s.view.captured>12 or 'focus' in args):
+                # A named, coordinate-free transaction can refresh locally.
+                # Never transfer a point or click receipt across the refresh.
+                if check['x'] or check['y']:
+                    return 'No recent display frame. Recheck the visible editor point.'
+                self.chat.last_click=None
+                fresh=visual.snapshot(s,dict(kind='observe'),gen,focus_window=True)
+                if not valid() or s.generation!=gen or fresh.keyboard!=anchor or visual.focus(d)!=anchor:
+                    return 'Focus changed. No draft prepared.'
+                s.view=fresh
             result=self.run_step(check,cancel,deadline,guard)
             if result.startswith('Verified outgoing message'):
                 return 'Stopped. Confirmed the previous outgoing message only. No new draft prepared.'

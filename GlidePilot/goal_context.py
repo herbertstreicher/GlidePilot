@@ -29,7 +29,7 @@ VOICE = (
     'choosing the next authorized step. Do not loop or repeat uncertain effects. ')
 OPERATOR = (
     'For a multi-turn goal, use goal_check once with the objective, limits and next step in 130 characters. '
-    'A checkpoint alone does not perform a requested task. For a desktop task begin with a fresh '
+    'Pair goal_check with observe for desktop work. A checkpoint alone cannot act. Start with a fresh '
     'observation or relevant tool, then act and verify. Give a specific blocker if unable to proceed. '
     'Never include transcripts, credentials, commands or screen text. '
     'Update it if the user changes the goal. On a correction or apparent reversal, use goal_check '
