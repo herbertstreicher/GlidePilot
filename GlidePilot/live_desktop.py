@@ -708,6 +708,7 @@ class DesktopSource:
                 self.gap_since=None
                 self.timed_out_turn=self.input_turn
                 self.cancel.set()
+                if getattr(c,'router',None):c.router.resolved(now,terminal=True)
                 self.log('navigation.timeout',generation=self.generation,duration_ms=int(idle*1000))
                 self.report('status','Streaming')
                 self.report('blocked','No follow-up. Check the last action before continuing. Nothing was retried.')
@@ -737,6 +738,7 @@ class DesktopSource:
             self.waiting_since=None
             self.timed_out_turn=self.input_turn
             self.cancel.set()
+            if getattr(c,'router',None):c.router.resolved(now,terminal=True)
             self.log('delegation.timeout',generation=self.generation,
                      duration_ms=int((now-self.nudged_at)*1000))
             self.report('status','Streaming')
@@ -811,7 +813,7 @@ class DesktopSource:
         route=None
         if self.quick is not None and current():
             route=self.quick.for_view(self.input_turn,settle_kind)
-            if route:self.log('decisions.route',kind=route,generation=gen)
+            if route:self.log('decisions.route',kind=route,generation=gen,stage=self.quick.method or 'unknown')
         if route=='wait_change':self.wait_turn=self.input_turn
         if route=='refresh' and not overview and outcome!='blocked' and settle_kind not in ('magnify','chat_check','chat_send','chat_prepare','chat_draft'):
             args=dict(kind='observe')
@@ -1307,6 +1309,8 @@ class DesktopSource:
                     reason=classify(exc)['reason']
                     outcome='blocked'
                     result='Desktop action could not be verified ('+reason+'). Inspect the current view.'
+                    if reason=='changed_window' and self.goal:
+                        result+=' Focus or window geometry is ambiguous. Use the refreshed window references. Never repeat uncertain input.'
                 if current() and self.exhausted(kind,outcome,reason,result):
                     reason='retry_limit'
                     result+=' Retry limit reached. Stop this task and wait for a new request.'
@@ -1346,6 +1350,9 @@ class DesktopSource:
         detail={'message':result} if self.detailed() else {}
         self.log('action.result',seq=seq,result=outcome,reason=reason,duration_ms=int((time.monotonic()-start)*1000),**detail)
         if self.stop.is_set() or self.closed or gen!=self.generation or (not finish and not current()):return
+        router=getattr(c,'router',None)
+        if router and (finish or outcome in ('verified','app_active')):
+            router.resolved(time.monotonic(),terminal=finish)
         if (not finish and current() and outcome in ('blocked','failed','error')
                 and kind not in ('project_note','project_lookup','recall_history','goal_check')
                 and getattr(c,'router',None)):

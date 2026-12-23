@@ -189,27 +189,40 @@ class MacDesktop:
 
     def front_window(self,pid):
         # Window-server stacking order across screens can differ from keyboard focus.
-        candidates=[]
-        for win in self.windows():
-            if win['kCGWindowOwnerPID']!=pid or win['kCGWindowLayer']!=0 or win.get('kCGWindowAlpha',1)<=0:
-                continue
-            box=window_box(win)
-            if box[2]<85 or box[3]<45:
-                continue
-            candidates.append((int(win['kCGWindowNumber']),box))
+        def visible():
+            rows=[]
+            for win in self.windows():
+                if win['kCGWindowOwnerPID']!=pid or win['kCGWindowLayer']!=0 or win.get('kCGWindowAlpha',1)<=0:
+                    continue
+                box=window_box(win)
+                if box[2]>=85 and box[3]>=45:
+                    rows.append((int(win['kCGWindowNumber']),box))
+            return rows
+
+        candidates=visible()
         if not candidates:raise RuntimeError("No visible target window. Bring it forward and try again.")
-        if len(candidates)>1:
-            from window_index import attribute,rect,near
-            ax=self.ax
-            focused=attribute(ax,ax.AXUIElementCreateApplication(pid),'AXFocusedWindow')
-            if focused is not None and ax.AXUIElementGetPid(focused,None)==(0,pid):
-                bounds=rect(ax,focused)
-                if bounds:
-                    matches=[pair for pair in candidates if near(bounds,pair[1])]
-                    if len(matches)==1:return matches[0]
-                    # Ambiguous or moving window. Do not send keys to a guessed target.
-                    raise RuntimeError("The selected window changed.")
-        return candidates[0]
+        if len(candidates)==1:return candidates[0]
+        from window_index import attribute,rect,near
+        ax=self.ax
+        app=ax.AXUIElementCreateApplication(pid)
+        focused=attribute(ax,app,'AXFocusedWindow')
+        if focused is None or ax.AXUIElementGetPid(focused,None)!=(0,pid):
+            return candidates[0]
+        bounds=rect(ax,focused)
+        if not bounds:return candidates[0]
+        original={wid for wid,_ in candidates}
+        for attempt in range(2):
+            if attempt:
+                # AX and the window server can publish a move in different
+                # frames. Re-read both, never retarget a different element.
+                time.sleep(.045)
+                candidates=visible()
+                again=attribute(ax,app,'AXFocusedWindow')
+                if again!=focused or ax.AXUIElementGetPid(again,None)!=(0,pid):break
+                bounds=rect(ax,again)
+            matches=[pair for pair in candidates if near(bounds,pair[1])]
+            if len(matches)==1 and matches[0][0] in original:return matches[0]
+        raise RuntimeError("The selected window changed.")
 
     def capture(self,edge,stop,*,crop=None,expected_window=None):
         if stop.is_set(): raise Cancelled()

@@ -32,8 +32,8 @@ CUES = {
     'composer': r'\b(composer|chat box|message box|draft|send a message)\b',
     'latest_reply': r'\b(latest reply|newest reply|did .{1,24} reply)\b',
     'fields': r'\b(text field|input field|editor|search box|search field)\b',
-    'buttons': r'\b(button|toggle|checkbox|switch on|switch off)\b',
-    'window_list': r'\b(switch to|window|bring .{1,32} to the front)\b',
+    'buttons': r'\b(button|toggle|checkbox|switch on|switch off|click the|select the|tab)\b',
+    'window_list': r'\b(switch to|windows?|bring .{1,32} to the front|open up|open|close|focus|launch|minimi[sz]e|maximi[sz]e|go back)\b',
     'refresh': r'\b(look again|whole screen|refresh the view)\b',
     'wait_change': r'\b(wait for|still loading|check progress)\b',
     'continuity': r"\b(keep going|go ahead|don.t stop|why did you stop)\b",
@@ -72,6 +72,7 @@ class Route:
         self.score = None
         self.method = None
         self.latest = -1
+        self.local_window = False
 
     def heard(self, event_id, turn, halt, delta=''):
         now=time.monotonic()
@@ -84,12 +85,14 @@ class Route:
             self.tail=''
             self.evidence.clear()
             self.latest=-1
+            self.local_window=False
             self.vote=None
         self.turn=turn
         self.started=now
         self.event_id=event_id if not halt and isinstance(event_id,str) and event_id else None
         if self.event_id:
             self.recent[self.event_id]=now
+            self.local_window=False
             self.tail=(self.tail+delta)[-96:]
             hits=[k for k,pattern in CUES.items() if pattern.search(self.tail)]
             self.evidence[self.event_id]=hits[0] if len(hits)==1 else None
@@ -128,11 +131,19 @@ class Route:
                 return
             self.score=round(confidence*1000)
         self.latest=stamp
+        # An inconclusive suggestion may still be checked against the next
+        # real window operation. Only annotate the already-returned view.
+        self.local_window=(source==self.event_id and hint=='window_list'
+                           and value in ('plan','window_list','refresh')
+                           and confidence is not None and .15<=confidence<.85)
         previous,self.vote=self.vote,None
         # Missing confidence is valid in the original trigger format.
         if 'confidence' not in answer or (confidence is not None and confidence>=.85):
             self.method='direct'
         elif value in CUES and hint==value and (confidence is None or confidence>=.35):
+            self.method='corroborated'
+        elif (value in ('window_list','fields','buttons') and confidence is not None
+              and confidence>=.25 and hint==value and source==self.event_id):
             self.method='corroborated'
         elif value in CUES and confidence is not None and confidence>=.55:
             self.vote=(value,stamp)
@@ -153,6 +164,13 @@ class Route:
         # Use the first compatible result, including automatic post-action
         # pictures. Never delay an input or modify the selected destination.
         if self.turn!=turn:return None
+        if (self.local_window and self.choice in (None,'plan') and
+                kind in ('open_app','focus_window','close_window','minimize_window','zoom_window','navigate')):
+            self.take(turn)
+            if time.monotonic()-self.started<=12:
+                self.method='local'
+                return 'window_list'
+            return None
         if not self.choice and kind!='observe':return None
         if kind=='session_log' and self.choice not in ('local_logs','permissions'):return None
         if self.choice=='plan' and kind!='observe':return None
@@ -161,6 +179,7 @@ class Route:
     def take(self, turn):
         if self.turn is None:return None
         self.event_id = self.vote = None
+        self.local_window=False
         self.tail=''
         self.evidence.clear()
         self.recent.clear()

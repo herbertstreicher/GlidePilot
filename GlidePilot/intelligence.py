@@ -54,21 +54,30 @@ class Router:
         self.latest = None
         self.repair = None
         self.inherited = TERRA
+        self.boosted = False
+        self.base = TERRA
+        self.corrected_schema = False
 
     def heard(self, turn, delta, now, halt):
         if self.frozen:
             return
         if turn != self.turn:
             self.turn, self.tail, self.recovering = turn, '', False
-            self.inherited = self.desired = self.current
+            # A completed recovery can have a Terra update still in flight.
+            self.inherited = self.desired if self.pending else self.current
+            self.desired = self.inherited
             self.failures = 0
+            self.corrected_schema = False
         if halt:
             self.desired, self.tail = self.current, ''
             return
         self.tail = (self.tail + delta)[-1600:]
         model = classify(self.tail)
-        if self.recovering:
+        if self.recovering and model != ASTRA:
             return
+        if model == ASTRA:
+            # A complex goal owns Astra independently of a temporary boost.
+            self.boosted = self.recovering = False
         if model is None:
             # In particular an unfinished "please go ahead with it" must
             # not leave a speculative downgrade queued.
@@ -80,12 +89,35 @@ class Router:
                 not SIMPLE.search(self.tail) and cue(self.tail) == 'followup'):
             self.desired = self.inherited
             return
+        # Do not upgrade for a dangling connector or a partial second verb.
+        # Delay only the model update, never the delegation or a tool result.
+        if (model == SOL and not MULTI.search(self.tail) and
+                re.search(r'\b(then|before|after|followed by|and|or)\s*$', self.tail, re.I)):
+            self.desired = self.inherited
+            return
         if model != self.desired:
             self.desired = model
             # Coalesce fragments without delaying a response or a tool result.
             self.due = now + (0 if model == ASTRA else .16)
-        if model == TERRA and self.inherited != TERRA and not SIMPLE.search(self.tail):
-            self.due = now + .4
+        if model == SOL and not MULTI.search(self.tail) and not SEQUENCE.search(self.tail):
+            self.due = now + .45
+        if model == TERRA and self.inherited != TERRA:
+            self.due = now + (.16 if SIMPLE.search(self.tail) else .45)
+        if model != self.inherited:
+            self.boosted = False
+        self.poll(now)
+
+    def resolved(self, now, *, terminal=False):
+        """Release recovery pricing only on evidence or an explicit task end."""
+        if not self.boosted or self.frozen or self.call.stop.is_set():
+            return
+        # Keep an actually multi-step job on Sol while it is unfinished.
+        model = TERRA if terminal else self.base
+        self.recovering = False
+        self.failures = 0
+        self.inherited = self.desired = model
+        self.due = now
+        self.boosted = model != TERRA
         self.poll(now)
 
     def recovery(self, now, reason):
@@ -93,14 +125,27 @@ class Router:
         # repeat an input, or climb two levels on an unacknowledged switch.
         if self.frozen or self.call.stop.is_set():
             return
+        # More reasoning cannot tell which of two overlapping windows owns
+        # the keyboard. Reconcile locally and retain the existing retry limit.
+        if reason == 'changed_window':
+            self.call.log('route.local', reason=reason)
+            return
         self.failures += 1
         if self.pending or self.desired == ASTRA:
             return
-        if (self.failures == 1 and reason in ('invalid_action', 'changed_pixels', 'stale_frame')
+        # A schema error before dispatch can be corrected on the current
+        # worker once, even when Sol was selected for another problem.
+        if reason == 'invalid_action' and not self.corrected_schema:
+            self.corrected_schema = True
+            self.call.log('route.local', reason=reason)
+            return
+        if (self.failures == 1 and reason in ('changed_pixels', 'stale_frame')
                 and self.current == self.desired == TERRA):
             self.call.log('route.local', reason=reason)
             return
-        self.recovering = True
+        if not self.boosted:
+            self.base = self.current
+        self.boosted = self.recovering = True
         self.desired = SOL if self.current == TERRA else ASTRA
         self.due = now
         self.poll(now)

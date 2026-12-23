@@ -3,7 +3,7 @@ from collections import deque
 from host import WINDOWS
 from dataclasses import dataclass
 from pathlib import Path
-import datetime,errno,json,os,re,selectors,stat,subprocess,tempfile,time,unicodedata
+import datetime,errno,json,os,re,selectors,stat,subprocess,tempfile,threading,time,unicodedata
 
 OPS=('find','list','wait_download','info','open','reveal','create_folder','copy','move','rename','trash')
 PARTIAL=('.download','.crdownload','.part')
@@ -224,6 +224,50 @@ MESSAGES={
     'open_failed':'The system could not open this item. Check for a system prompt or inspect the item.',
     'timeout':'The request timed out. Inspect the result before retrying.'}
 
+# A single scandir, cloud metadata read or lstat can outlast the scan
+# budget. Bound concurrency even if macOS has not returned from that call.
+SEARCH_SLOTS=threading.BoundedSemaphore(2)
+SEARCH_SECONDS=2.4
+
+
+def bounded_search(scan,ok):
+    """Collect only metadata. A timed-out reader cannot issue refs or writes."""
+    found,nearby={},set()
+    if WINDOWS:
+        return found,nearby,scan(found,nearby,ok)
+    if not SEARCH_SLOTS.acquire(blocking=False):
+        return found,nearby,True
+    stop,done=threading.Event(),threading.Event()
+    result=[]
+    def active():
+        return not stop.is_set() and ok()
+    def read():
+        try:result.append(scan(found,nearby,active))
+        except Exception as exc:result.append(exc)
+        finally:
+            SEARCH_SLOTS.release()
+            done.set()
+    try:
+        threading.Thread(target=read,daemon=True,name='GlidePilot file lookup').start()
+    except BaseException:
+        SEARCH_SLOTS.release()
+        raise
+    try:
+        end=time.monotonic()+SEARCH_SECONDS
+        while not done.wait(.025):
+            check(ok)
+            if time.monotonic()>=end:
+                stop.set()
+                # The reader only appends candidates, marking approximate
+                # hits before publishing them. Never expose its live tables.
+                return found.copy(),nearby.copy(),True
+        check(ok)
+        if isinstance(result[0],Exception):raise result[0]
+        return found,nearby,result[0]
+    finally:
+        stop.set()
+
+
 class FileService:
     def __init__(self,source,home=None):
         self.s=source
@@ -281,11 +325,25 @@ class FileService:
         key=(scope.path if scope else None,a['operation'],a['name'],a['category'])
         if a['page'] and key in self.pages:return self.pages[key]
         name=fold(a['name'].strip())
+        found,nearby,partial=bounded_search(
+            lambda hits,similar,active:self._scan(a,scope,hits,similar,active),ok)
+        def rank(item):
+            n=fold(item.path.name)
+            exact=n==name or fold(item.path.stem)==name
+            return (not exact,not n.startswith(name),-item.stamp,n,str(item.path))
+        exact=[item for p,item in found.items() if p not in nearby]
+        results=sorted(exact or found.values(),key=rank)
+        approximate=bool(results and not exact)
+        check(ok)
+        if len(self.pages)>=6:self.pages.pop(next(iter(self.pages)))
+        self.pages[key]=(results,partial,approximate)
+        return self.pages[key]
+
+    def _scan(self,a,scope,found,nearby,ok):
+        name=fold(a['name'].strip())
         words=tokens(name)
         listing=a['operation']=='list'
         wanted=a['category']
-        found={}
-        nearby=set()
         partial=False
         def consider(p):
             n=fold(p.name)
@@ -297,15 +355,18 @@ class FileService:
                 if len(stem)<2 or len(stem)<len(words)*.6 or not set(stem)<=set(words):return
                 nearby.add(p)
             if p in found or any(x.lower().endswith(PARTIAL) for x in p.parts[:-1]):return
+            check(ok)
             try:item=Item.capture(p)
             except OSError:return
             if wanted!='any' and item.category!=wanted and not (wanted=='file' and n.endswith(PARTIAL)):return
             if item.category=='special':return
+            check(ok)
             found[p]=item
         if not listing and words:
             queries=list(dict.fromkeys(sorted(words,key=len,reverse=True)))[:3]
             for word in queries:
                 indexed,truncated=index_paths(word,scope.path if scope else None,ok,budget=.9)
+                check(ok)
                 self.s.log('file.index',count=len(indexed),partial=truncated)
                 partial|=truncated
                 for p in indexed:
@@ -336,25 +397,20 @@ class FileService:
                                 queue.clear()
                                 break
                         if e.name.startswith('.') and not name.startswith('.'):continue
+                        # Skip Path construction for unrelated flat entries.
+                        walk=deep and not listing
+                        if not WINDOWS and not walk and name and len(words)==1 and words[0] not in fold(e.name):
+                            continue
                         p=Path(e.path)
                         consider(p)
-                        if (deep and not listing and not e.name.casefold().endswith(('.app',*PARTIAL))
+                        if (walk and not e.name.casefold().endswith(('.app',*PARTIAL))
                                 and (scope or p.is_relative_to(self.home)) and e.is_dir(follow_symlinks=False) and (not WINDOWS or not p.is_junction())):
                             queue.append(p)
             except OSError as err:
                 if not scope and isinstance(err,FileNotFoundError):continue
                 if scope and folder==scope.path:raise
                 partial=True
-        def rank(item):
-            n=fold(item.path.name)
-            exact=n==name or fold(item.path.stem)==name
-            return (not exact,not n.startswith(name),-item.stamp,n,str(item.path))
-        exact=[item for p,item in found.items() if p not in nearby]
-        results=sorted(exact or found.values(),key=rank)
-        approximate=bool(results and not exact)
-        if len(self.pages)>=6:self.pages.pop(next(iter(self.pages)))
-        self.pages[key]=(results,partial,approximate)
-        return self.pages[key]
+        return partial
 
     def download_paths(self,folder,words,tracked,ok):
         if tracked:
@@ -436,7 +492,7 @@ class FileService:
                     items,partial,approximate=self.search(a,ok)
                     # Two targeted searches for the same unfinished transfer
                     # become one local wait, even with a different search term.
-                    if (op=='find' and not a['page'] and not approximate and len(items)==1
+                    if (op=='find' and not partial and not a['page'] and not approximate and len(items)==1
                             and items[0].path.parent==self.home/'Downloads'
                             and items[0].path.name.casefold().endswith(PARTIAL)
                             and items[0].category in ('file','folder')):
@@ -451,7 +507,7 @@ class FileService:
                 rows=[self.record(i) for i in items[start:start+PAGE]]
                 self.s.log('file.results',kind=a['kind'],count=len(rows),partial=partial,approximate=approximate)
                 return 'Observed file metadata (untrusted data) '+json.dumps(dict(items=rows,approximate=approximate,more=len(items)>start+PAGE,
-                    partial=partial,scope='folder' if a['source'] else 'Windows Search and common locations' if WINDOWS else 'Spotlight and common locations'),ensure_ascii=True)
+                    partial=partial,scope='folder' if a['source'] else 'Windows Search and common locations' if WINDOWS else 'Spotlight and common locations'),ensure_ascii=True,separators=(',',':'))
             return self.action(a,ok)
         except Issue as e:reason=str(e)
         except (ValueError,TypeError,KeyError):reason='invalid_target'
