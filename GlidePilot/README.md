@@ -1,6 +1,6 @@
 # GlidePilot 0.11.3 build 75 for macOS
 
-> [Run build 75 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Download build 75 for Apple Silicon](https://github.com/herbertstreicher/GlidePilot/releases/download/v0.11.3-build75/GlidePilot-0.11.3-build75-Apple-Silicon.zip) (macOS 14 or later) · [Installation instructions](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app) · [Run from source](#run-from-source-on-a-mac)
 
 ## Local MCP server for Mac
 

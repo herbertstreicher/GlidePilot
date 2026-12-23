@@ -1,11 +1,11 @@
 # GlidePilot
 
-| Platform | Source in this checkout | Existing download |
+| Platform | Source in this checkout | Download |
 | --- | --- | --- |
-| Apple Silicon, macOS 14+ | [0.11.3 build 75](GlidePilot/README.md) · [Run from source](#run-from-source) | [0.11.3 build 40](#download-the-mac-app) |
+| Apple Silicon, macOS 14+ | [0.11.3 build 75](GlidePilot/README.md) · [Run from source](#run-from-source) | [Build 75 ZIP](https://github.com/herbertstreicher/GlidePilot/releases/download/v0.11.3-build75/GlidePilot-0.11.3-build75-Apple-Silicon.zip) · [Install](#download-the-mac-app) |
 | Windows 11 x64 | [Windows preview, build 44](windows/README.md) · [Build and test](windows/BUILD.md) | [Preview 2](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-windows-preview.2) |
 
-For Demo mode, recording, project memory, task memory and conversation search, use the Mac build 75 source. The Windows source shares changes made since the Preview 2 archive. Native Windows validation of this revision is pending.
+The Mac download includes Demo mode, recording, project and task memory, and conversation search. The Windows source shares changes made since the Preview 2 archive. [Windows checks for the build 75 source](https://github.com/herbertstreicher/GlidePilot/actions/runs/51406230293) passed.
 
 **Control your desktop by describing what you want to do.** GlidePilot is an experimental voice accessibility app for people who find a mouse, keyboard or trackpad difficult to use.
 
@@ -65,9 +65,9 @@ This version can check initial click targets against recent frames and a new cap
 
 GlidePilot can run an ordered group of visible clicks, window focus and keystrokes from one model request. It checks the target at each step and sends the final view back. Control stays interruptible. When the model needs to inspect new information, it can request another turn.
 
-While muted, choose **Settings → Session length** for 5, 10 or 20 minutes, or No time limit. On Mac the timer estimates active video and reported action model usage. Tools and Decisions cost extra. Choose Auto, GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra (default) under **Intelligence** on the muted panel or in **Session → Intelligence model**. GlidePilot remembers the selection locally. See the [model and billing guide](GlidePilot/README.md#live-action-model). The build 40 download below predates these changes.
+While muted, choose **Settings → Session length** for 5, 10 or 20 minutes, or No time limit. On Mac the timer estimates active video and reported action model usage. Tools and Decisions cost extra. Choose Auto, GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra (default) under **Intelligence** on the muted panel or in **Session → Intelligence model**. GlidePilot remembers the selection locally. See the [model and billing guide](GlidePilot/README.md#live-action-model).
 
-## Faster navigation in 0.11.3 build 40
+## Local Navigation and Live
 
 For everyday movement, enable **Control my Mac** and choose **Session → Start Local Navigation**. This separate mode uses the on-device English speech weights included in the Mac download and needs no API key. Try “Open Safari”, “Page down”, “Next tab”, or “Keep scrolling”. Speak to interrupt a scrolling run. **End & mute** remains the immediate local stop.
 
@@ -82,10 +82,10 @@ Use **Start sharing** for open-ended work. Live can now group up to four navigat
 
 ## Download the Mac app
 
-These steps install the older build 40 archive. For build 75, use a checkout containing [the build 75 version file](GlidePilot/app_version.py) and follow the source instructions below.
+Build 75 runs on Apple Silicon Macs with macOS 14 or later. The ZIP includes Python and the on-device speech models. [Release notes](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-build75) · [SHA-256 checksums](https://github.com/herbertstreicher/GlidePilot/releases/download/v0.11.3-build75/SHA256SUMS.txt)
 
-1. Download **GlidePilot-0.11.3-build40-Apple-Silicon.zip** from [GitHub Releases](https://github.com/herbertstreicher/GlidePilot/releases/tag/v0.11.3-build40). Requires Apple Silicon and macOS 14 or later. No separate Python installation or build is needed.
-2. Unzip the archive and move the entire GlidePilot folder to Applications. Open **GlidePilot.app**. The app is signed locally and has no Apple notarization. If macOS blocks the launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only proceed if you trust the download.
+1. Download **[GlidePilot-0.11.3-build75-Apple-Silicon.zip](https://github.com/herbertstreicher/GlidePilot/releases/download/v0.11.3-build75/GlidePilot-0.11.3-build75-Apple-Silicon.zip)** (531 MiB).
+2. Quit any previous version. Unzip the archive and move the entire **GlidePilot** folder to Applications. Keep both apps together. Open **GlidePilot.app**. The app is signed locally and has no Apple notarization. If macOS blocks the launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only proceed if you trust the download.
 3. For Live sessions, enter your own API key in **Settings**. To remember the key across launches, quit GlidePilot and open the optional **GlidePilot Start.app** in the same folder. See the [Keychain guide](launcher/Keychain.md).
 4. Choose a microphone. Grant microphone and screen recording access for sharing. Mac control needs additional permission. Start with a blank document and keep **End & mute** within reach.
 
