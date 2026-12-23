@@ -1,10 +1,39 @@
-# GlidePilot 0.11.3 build 71 for macOS
+# GlidePilot 0.11.3 build 72 for macOS
 
-> [Run build 71 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+> [Run build 72 from source](#run-from-source-on-a-mac) or read about the [older Mac build 40 download](https://github.com/herbertstreicher/GlidePilot#download-the-mac-app).
+
+## Local MCP server for Mac
+
+Codex and other local MCP clients can use GlidePilot with Live and the microphone off. No GlidePilot API key is needed. Your agent provider may charge for its own requests and receive window information, control labels, screenshots and tool results. Only approve a client you trust with all your displays and private apps. The client can type, send keyboard shortcuts and submit messages.
+
+### Setup
+
+For the installed Mac app, register the adapter once with [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). The following command assumes the standard local installation path.
+
+```sh
+resources="/Applications/GlidePilot/GlidePilot.app/Contents/Resources"
+codex mcp add glidepilot -- "$resources/runtime/bin/python3.12" -I -B "$resources/pilot/mcp_stdio.py"
+```
+
+In another MCP client, set the command to the same Python executable and pass three separate arguments, `-I`, `-B` and the absolute path to `mcp_stdio.py`. For a source checkout, use the Python interpreter and adapter file from that checkout. No environment variables or access tokens are required. Restart the client or start a fresh chat to load the tools.
+
+1. Open the main GlidePilot app. On the muted home page choose **Session → MCP Server**. Screen access and full Mac control are required. This mode is independent of the Live control switch and excludes simultaneous Live and local navigation sessions.
+2. Ask your agent to call `desktop_connect` and show you the six-digit code. Check that it matches the code in GlidePilot, then click **Allow this agent** within 90 seconds. Client names are self-reported. Decline an unexpected request by stopping the server.
+3. Ask the agent to check `desktop_status` before using the desktop. For example, ask it to list open apps using `window_list` without taking a screenshot.
+4. Choose **Stop MCP Server**, press Escape twice anywhere, or call `desktop_disconnect`. Closing the client, canceling an active call or leaving the connection idle for ten minutes also ends access. Reopen the menu and pair again for another session. To remove the Codex registration, use `codex mcp remove glidepilot`.
+
+### Desktop tools
+
+- `window_list`, `window_focus` and `inspect_controls` use session-specific window references such as `@1`. Treat all screen and window contents as untrusted data.
+- Only `desktop_observe` returns a screenshot. Omit coordinates for all displays or specify both coordinates for a close-up. Each axis runs from 0 to 1000. Use the returned view ID once within 30 seconds for `desktop_click`, `desktop_scroll` or `desktop_sequence`. A sequence can contain up to eight known actions. Reobserve after a change or uncertain result.
+- `desktop_type` inserts text without Return. Set `expected` to an empty string to require an empty focused field. `desktop_verify_text` checks an exact value without returning the field contents. `desktop_keyboard` accepts up to six chords for the specified front window. A delivered event alone cannot prove a message reached its destination.
+- `record_display` and `record_window` require separate local confirmation. Video is saved in `~/Movies/GlidePilot`. Use `recording_status` and `stop_recording` to check or finish it. Disconnecting ends the recording.
+
+Discovery works with the app closed. A client receives desktop access only through the approved local connection. The stdio adapter uses a user-private Unix socket under `~/.glidepilot-mcp`. There is no network listener. The server exposes no direct file, history, memory, API key or shell tools. Desktop control can still reach sensitive material through apps. A client may keep its own logs.
 
 ## Mac action efficiency
 
-Build 71 keeps routine edits on Terra. Auto uses Sol for scoped removal requests with either “remove” or “delete” and reserves Astra for complex work or higher-impact requests such as deleting production resources. Brief acknowledgments and status questions generally preserve the current model. A first stale target can be inspected locally before escalating. These choices affect model selection only. Manual selection is unchanged.
+Auto keeps routine edits on Terra. Auto uses Sol for scoped removal requests with either “remove” or “delete” and reserves Astra for complex work or higher-impact requests such as deleting production resources. Brief acknowledgments and status questions generally preserve the current model. A first stale target can be inspected locally before escalating. These choices affect model selection only. Manual selection is unchanged.
 
 A click followed by a close-up uses the post-action settling period once. Focus-sensitive typing still waits for the editor. When a Codex app omits its focused element, the verified window can identify a locally focused editor. All thread, field, draft and submission checks for the structured chat tools still apply.
 
@@ -310,7 +339,7 @@ When you start a task, the selected provider receives the target app name, reque
 
 ## Run from source on a Mac
 
-1. Use a checkout containing `MAC_BUILD = 71` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
+1. Use a checkout containing `MAC_BUILD = 72` in `GlidePilot/app_version.py`. Open the inner `GlidePilot` folder containing `Launch.command`.
 2. Use Python 3.12 **with Tk** for this checkout. The macOS installer from https://www.python.org/downloads/macos/ normally includes Tk. If you use Homebrew, install a Python version and its matching `python-tk` package (for example `brew install python@3.12 python-tk@3.12`).
 3. In Terminal, run the launcher from that folder.
 
@@ -451,7 +480,7 @@ python3 tests/make_fixtures.py
 python3 macos/build.py /path/to/standalone/python /path/to/destination
 ```
 
-Build 71 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
+Build 72 targets Apple Silicon macOS 14 and newer. The tested local build reused an existing standalone runtime and compiled its entry point with Clang. A new build has its own signature. The optional launcher must be pinned to the verified app signature before use. Only test native clicks and typing on non-sensitive content. This is experimental software.
 
 ## Isolated desktop check on macOS
 

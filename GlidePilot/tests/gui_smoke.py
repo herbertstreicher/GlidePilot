@@ -101,6 +101,16 @@ def run():
                 panel.session_menu.invoke(quick_decisions.MENU)
                 assert panel.quick.get() and quick_decisions.enabled()
                 print('Quick decisions switch and saved preference passed')
+                with patch.object(app,'mac_driver',return_value=Mock(permissions=lambda:(True,True))), patch('mcp_wire.Path.home',return_value=Path(tmp)):
+                    panel.session_menu.invoke('MCP Server')
+                    root.update()
+                    assert panel.agent and panel.agent.disconnect.winfo_ismapped()
+                    panel.start(False)
+                    assert panel.stop is None
+                    panel.escape()
+                    wait(lambda:panel.agent is None)
+                    assert panel.page is panel.home
+                print('Local MCP panel, sharing exclusion and Escape passed')
             import reply_audio, log_details
             assert not panel.detailed.get() and not panel.log_badge['text']
             panel.session_menu.invoke('Detailed local logs')

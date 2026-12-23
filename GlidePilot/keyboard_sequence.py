@@ -134,6 +134,10 @@ def run(controls,args,cancel,deadline,valid,*,bound_window=None):
         if typing:
             field=ready_field(s,frame.target_pid,current,cancel)
             if field is None:return interrupted('No verified editable field. No text sent.')
+            # Only the local MCP adapter can add this precondition. Check
+            # before the first chunk, then keep checking the field identity.
+            if 'expected' in args and field_value(d,field)!=args['expected']:
+                return interrupted('Field contents changed. No text sent.')
         if submitting:
             expected=args['steps'][i-1]['text']
             # Some AX providers publish the edited value a few frames late.

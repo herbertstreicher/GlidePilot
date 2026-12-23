@@ -56,6 +56,7 @@ class StreamPanel:
         self.p=pilot
         self.log=diagnostics.current
         self.stop=self.source=None
+        self.agent=None
         self.local=False
         self.events=queue.SimpleQueue()
         self.actions=tk.BooleanVar(value=False)
@@ -213,6 +214,8 @@ class StreamPanel:
             self.demo_btn=Button(self.home,'Demo mode',self.toggle_demo,104,48,style='secondary')
             self.demo_btn.place(x=PAD+246,y=442)
         if not host.WINDOWS:
+            from mcp_panel import MENU
+            self.session_menu.add_command(label=MENU,command=self.start_agent)
             self.spend_alert=tk.BooleanVar(value=local_flags.enabled(live_cost.ALERT_FILE))
             self.session_menu.add_checkbutton(label=live_cost.ALERT_MENU,variable=self.spend_alert,
                                               command=self.apply_spend_alert)
@@ -737,6 +740,7 @@ class StreamPanel:
             self.typing_cancel=None
 
     def switch(self,page):
+        if self.agent:return
         if page is not self.typing_page:self.cancel_typing()
         if self.history is not None and self.page is self.history:
             self.memory_text.configure(state='normal')
@@ -753,6 +757,7 @@ class StreamPanel:
         for idx in (3,4,5,7,8,9):
             self.session_menu.entryconfigure(idx,state='disabled' if self.stop is not None or page is self.editor else 'normal')
         if not host.WINDOWS:
+            self.session_menu.entryconfigure('MCP Server',state='normal' if page is self.home and not self.stop else 'disabled')
             self.session_menu.entryconfigure(demo_panel.TEST,state='normal' if page is self.home and not self.stop else 'disabled')
             self.session_menu.entryconfigure(codex_test.MENU,state='normal' if page is self.home and not self.stop else 'disabled')
             for item in (live_cost.ALERT_MENU,task_memory.MENU,conversation_recall.MENU,'Review task memory'):
@@ -764,6 +769,25 @@ class StreamPanel:
         if page is self.home: self.hint()
         if page is self.settings:
             self.permission.effect(text='Microphone privacy settings' if host.WINDOWS else 'Microphone access enabled' if not self.permission_needed() else 'Allow microphone')
+    def start_agent(self):
+        if host.WINDOWS or self.stop or self.agent or self.typing_cancel or self.page is not self.home:return
+        from mcp_panel import AgentPanel
+        driver=self.p.mac_driver()
+        if not all(driver.permissions()):
+            self.notice_text('MCP needs screen access and full Mac control.',True)
+            return
+        agent=AgentPanel(self,driver)
+        try:
+            agent.start()
+        except Exception:
+            agent.stop()
+            agent.dispose()
+            self.win.configure(menu=self.menu)
+            self.switch(self.home)
+            self.notice_text('Cannot open the local MCP server. Check for another session.',True)
+            return
+        self.agent=agent
+
     def start_sharing(self):
         if self.stop is None and self.page is self.home:
             self.start(False)
@@ -778,6 +802,7 @@ class StreamPanel:
             self.p.toggle_compact()
             self.p.full_geometry='1100x750'
     def escape(self):
+        if self.agent:return self.agent.stop()
         if self.stop: self.end()
         elif self.typing_cancel:self.switch(self.home)
         elif self.page is self.editor: self.cancel_preferences()
@@ -1053,6 +1078,7 @@ class StreamPanel:
             self.events.put(('mic_grant',not self.permission_needed()))
 
     def start(self,test,*,local=False):
+        if self.agent:return
         if self.stop or self.typing_cancel:return
         if self.page is self.editor:return
         if local and (test or not self.actions.get()):
@@ -1185,6 +1211,7 @@ class StreamPanel:
         threading.Thread(target=worker,daemon=True).start()
 
     def poll(self):
+        if self.agent:self.agent.poll()
         self.refresh_tick=(self.refresh_tick+1)%20
         if self.stop is None and self.refresh_tick==0: self.refresh_screens()
         if isinstance(self.log,diagnostics.Journal) and self.log.failed:
@@ -1263,6 +1290,7 @@ class StreamPanel:
         self.timer=self.win.after(80,self.poll)
 
     def end(self):
+        if self.agent:self.agent.stop()
         if self.stop and not self.stop.is_set():
             self.answer_review(False)
             self.log('session.stop',reason='user')
