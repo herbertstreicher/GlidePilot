@@ -1,5 +1,6 @@
 """Local-only MCP tests with a fake desktop and an isolated home."""
 import base64
+from dataclasses import replace
 from io import BytesIO
 import json
 import os
@@ -213,6 +214,83 @@ class Desktop(unittest.TestCase):
         self.assertIn('No visible change',out['content'][0]['text'])
         self.assertEqual([c.args[-1] for c in q.CGEventCreateScrollWheelEvent.call_args_list],[-4,3])
 
+    def test_scroll_blinking_caret_is_feedback_only(self):
+        from visual_loop import same_region
+        for view, visible in enumerate((True, False), 1):
+            self.api.call('desktop_observe',{})
+            before = self.f.s.view
+            def wheel(*args):
+                self.f.v.image.paste('black' if visible else 'white', (240,120,243,134))
+                return 'wheel'
+            self.f.d.q.CGEventCreateScrollWheelEvent.side_effect = wheel
+            out = self.api.call('desktop_scroll',dict(view=view,x=250,y=500,delta=-1))
+            self.assertIn('No visible change',out['content'][0]['text'])
+            self.assertFalse(same_region(before,replace(before,pixels=self.f.v.image)))
+
+    def test_scroll_moved_pointer_in_overview_and_detail(self):
+        from display_capture import DesktopCapture
+        screen = self.f.s.screen = Mock(spec=DesktopCapture)
+        canvas = self.f.v.image
+        def capture(crop, show_cursor=True):
+            image = canvas.copy()
+            if show_cursor:
+                x,y = position
+                image.paste('black',(x,y,x+12,y+20))
+            if crop:
+                return image,image.crop((200,240,800,560))
+            return image
+        screen.get.side_effect = lambda **kw: capture(None, **kw)
+        screen.get_detail.side_effect = capture
+        def wheel(*args):
+            position[:] = [500,400]
+            if view == 2:
+                canvas.paste('black',(354,311,357,325))
+            return 'wheel'
+        self.f.d.q.CGEventCreateScrollWheelEvent.side_effect = wheel
+        for view, args in enumerate(({}, dict(x=250,y=500)),1):
+            position = [323,312]
+            self.api.call('desktop_observe',args)
+            self.assertEqual(self.f.s.view.pixels.getpixel((323,312)), (0,0,0))
+            act = dict(kind='scroll',x=500 if args else 250,y=500,delta=-1)
+            out = self.api.call('desktop_sequence',dict(view=view,actions=[act]))
+            self.assertIn('No visible change',out['content'][0]['text'])
+            self.assertEqual(position,[500,400])
+        self.assertEqual(self.f.d.q.CGEventCreateScrollWheelEvent.call_count,2)
+
+    def test_scroll_one_tiny_glyph_moves_one_line(self):
+        # Just 12 changed pixels, fewer than the blinking caret.
+        canvas = self.f.v.image
+        canvas.paste('black',(504,411,506,414))
+        self.api.call('desktop_observe',dict(x=250,y=500))
+        def wheel(*args):
+            canvas.paste('white',(504,411,506,414))
+            canvas.paste('black',(504,397,506,400))
+            return 'wheel'
+        self.f.d.q.CGEventCreateScrollWheelEvent.side_effect = wheel
+        out = self.api.call('desktop_scroll',dict(view=1,x=500,y=500,delta=-1))
+        self.assertEqual(out['content'][0]['text'], 'Delivered scroll.')
+
+    def test_scroll_adjacent_old_and_new_strokes_and_context_changes(self):
+        self.api.call('desktop_observe',{})
+        before = self.f.s.view
+        after = replace(before, pixels=before.pixels.copy())
+        before.pixels.paste('black',(240,121,242,132))
+        after.pixels.paste('black',(240,110,242,121))
+        self.assertFalse(mcp_desktop.scroll_unchanged(before,after))
+        for change in (dict(rows=()), dict(keyboard=None), dict(generation=-1),
+                       dict(crop=(0,0,50,50)), dict(pixels=Image.new('RGB',(64,64)))):
+            self.assertFalse(mcp_desktop.scroll_unchanged(before,replace(before,**change)))
+
+    def test_scroll_failed_post_capture_still_delivered_once(self):
+        self.api.call('desktop_observe',{})
+        before = self.f.s.view
+        with patch('visual_loop.snapshot',side_effect=[before,RuntimeError('private data')]):
+            out = self.api.call('desktop_scroll',dict(view=1,x=250,y=500,delta=-1))
+        self.assertFalse(out['isError'])
+        self.assertIn('Delivered scroll. Could not check',out['content'][0]['text'])
+        self.assertNotIn('private',str(out))
+        self.f.d.q.CGEventCreateScrollWheelEvent.assert_called_once()
+
     def test_scroll_changed_or_capture_failed_never_retried(self):
         q = self.f.d.q
         point = dict(view=1,x=250,y=500,delta=-3)
@@ -363,6 +441,38 @@ class Transport(unittest.TestCase):
         self.call('desktop_disconnect')
         self.bridge.thread.join(2)
         self.desktop.close.assert_called_once()
+
+    def test_auto_approval_requires_local_opt_in_and_remains_exclusive(self):
+        self.cleanup()
+        self.bridge=mcp_bridge.Bridge(self.factory,auto_approve=True)
+        self.bridge.start()
+        self.assertFalse(self.bridge.approved.is_set())
+        self.assertFalse(self.call('desktop_status')['isError'])
+        self.assertFalse(self.bridge.approved.is_set())
+        self.assertIn('Connected.',self.call('desktop_connect')['content'][0]['text'])
+        self.assertEqual(self.bridge.code,'')
+        self.assertFalse(self.call('window_list')['isError'])
+        self.assertTrue(self.call('desktop_connect',self.launch())['isError'])
+        self.call('desktop_disconnect')
+        self.bridge.thread.join(2)
+        self.desktop.close.assert_called_once()
+
+    def test_auto_approval_still_checks_peer(self):
+        self.cleanup()
+        self.bridge=mcp_bridge.Bridge(self.factory,auto_approve=True)
+        with patch('mcp_bridge.check_peer',side_effect=PermissionError):
+            self.bridge.start()
+            self.assertTrue(self.call('desktop_connect')['isError'])
+            self.assertTrue(self.bridge.stop.wait(2))
+        self.assertFalse(self.bridge.approved.is_set())
+        self.factory.assert_not_called()
+
+    def test_client_cannot_request_auto_approval(self):
+        with self.assertRaises(ValueError):
+            mcp_tools.check('desktop_connect',dict(auto_approve=True))
+        self.connect()
+        self.assertTrue(self.call('window_list')['isError'])
+        self.factory.assert_not_called()
 
     def test_cancel_in_flight(self):
         self.connect()

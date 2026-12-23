@@ -175,12 +175,16 @@ def window_crop(scope,keyboard):
     return x,y,w,h
 
 
-def snapshot(source, args, generation, previous=None, *, focus_window=False):
+def snapshot(source, args, generation, previous=None, *, focus_window=False, show_cursor=True):
     """Capture after input. A later video frame cannot replace the basis of a click."""
     from display_capture import DesktopCapture
     d=source.driver
     crop=selected_crop(source.did,args,generation,previous)
     def capture():
+        if not show_cursor and isinstance(source.screen,DesktopCapture):
+            if crop:
+                return source.screen.get_detail(crop,show_cursor=False)
+            return source.screen.get(show_cursor=False),None
         if crop and (isinstance(source.screen,DesktopCapture) or getattr(d,'platform',None)=='windows'):
             return source.screen.get_detail(crop)
         return source.screen.get(),None

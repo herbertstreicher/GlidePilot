@@ -111,6 +111,40 @@ def run():
                     wait(lambda:panel.agent is None)
                     assert panel.page is panel.home
                 print('Local MCP panel, sharing exclusion and Escape passed')
+                import socket, mcp_wire
+                with patch.object(app,'mac_driver',return_value=Mock(permissions=lambda:(True,True))), patch('mcp_wire.Path.home',return_value=Path(tmp)):
+                    panel.preferences()
+                    root.update()
+                    assert panel.mcp_switch.winfo_ismapped() and not panel.mcp_switch.on
+                    panel.mcp_switch.invoke()
+                    root.update()
+                    agent = panel.agent
+                    assert agent.auto and agent.toggle.on and agent.toggle.winfo_ismapped()
+                    assert agent.toggle.winfo_y()+agent.toggle.winfo_height() <= agent.state.winfo_y()
+                    for i in range(2):
+                        bridge = agent.bridge
+                        with socket.socket(socket.AF_UNIX) as client:
+                            client.settimeout(2)
+                            client.connect(bridge.path)
+                            client.sendall(mcp_wire.frame(dict(name='desktop_connect',arguments={},client='Fixture')))
+                            assert b'Connected.' in client.recv(4096)
+                            wait(lambda: 'Fixture' in agent.client['text'])
+                            assert not agent.allow.winfo_ismapped() and not bridge.code
+                            if i == 0:
+                                client.sendall(mcp_wire.frame(dict(name='desktop_disconnect',arguments={})))
+                                assert b'Disconnected.' in client.recv(4096)
+                                wait(lambda: agent.bridge is not bridge)
+                            else:
+                                agent.toggle.invoke()
+                                assert client.recv(1)==b''
+                    wait(lambda:panel.agent is None)
+                    assert not panel.mcp_switch.on and not Path(bridge.path).exists()
+                    panel.preferences()
+                    panel.mcp_switch.invoke()
+                    panel.escape()
+                    wait(lambda: panel.agent is None)
+                    assert not panel.mcp_switch.on and not Path(bridge.path).exists()
+                print('MCP auto-approval, reconnect, switch off and Escape passed')
             import reply_audio, log_details
             assert not panel.detailed.get() and not panel.log_badge['text']
             panel.session_menu.invoke('Detailed local logs')

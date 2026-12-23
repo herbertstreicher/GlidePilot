@@ -2,6 +2,7 @@
 import base64
 from io import BytesIO
 import time
+from PIL import ImageChops
 import action_sequence
 import chat_route
 import keyboard_sequence
@@ -24,6 +25,31 @@ def create(driver, stop, report, direct_chat):
     s.recording = window_recording.Recorder(s)
     s.prepare_desktop()
     return Desktop(s)
+
+
+def scroll_unchanged(before, after):
+    """Advisory only. Never use this tolerance for input validation."""
+    if (before.generation, before.crop, before.rows, before.keyboard) != (
+            after.generation, after.crop, after.rows, after.keyboard):
+        return False
+    a, b = before.render(), after.render()
+    if a.size != b.size:
+        return False
+    diff = ImageChops.difference(a, b)
+    box = diff.getbbox()
+    if not box:
+        return True
+    # A blinking caret changes one thin, continuous vertical strip. Even
+    # a tiny glyph scrolling one line leaves separate old and new marks.
+    left, top, right, bottom = box
+    width, height = right-left, bottom-top
+    if width > 4 or not max(4, 3*width) <= height <= 24:
+        return False
+    # Require one uninterrupted stroke of the same polarity. Adjacent old
+    # and new marks also change every row, but in opposite directions.
+    a, b = a.crop(box), b.crop(box)
+    return any(all(ImageChops.subtract(x, y).getprojection()[1])
+               for x, y in ((a, b), (b, a)))
 
 
 class Desktop:
@@ -80,19 +106,31 @@ class Desktop:
             return result('Text mismatch in the focused field. No input sent.', True)
         return result('Verified exact focused text.')
 
-    def scroll_feedback(self):
-        # A delivered wheel event may have no visible effect. Compare once,
-        # keeping both captures local. Never turn a read failure into a retry.
+    def scroll_snapshot(self):
+        # Exclude the cursor at capture time so even content directly under
+        # the moving pointer is compared. Keep the agent's input view intact.
         s = self.s
-        previous = s.view
+        try:
+            return visual_loop.snapshot(s, step('scroll'), s.generation, s.view, show_cursor=False)
+        except Exception:
+            return None
+
+    def scroll_feedback(self, previous):
+        # A failed comparison must never cause a retry of delivered input.
+        s = self.s
+        unavailable = ' Could not check for visible movement. Observe before scrolling again.'
+        if previous is None:
+            return unavailable
         try:
             if s.stop.wait(.12) or s.cancel.is_set():
                 return ''
-            current = visual_loop.snapshot(s, step('scroll'), s.generation, previous)
-            if previous.rows == current.rows and visual_loop.same_region(previous, current):
+            current = self.scroll_snapshot()
+            if current is None:
+                return unavailable
+            if scroll_unchanged(previous, current):
                 return ' No visible change detected after scrolling. The view may already be at a boundary.'
         except Exception:
-            return ' Could not check for visible movement. Observe before scrolling again.'
+            return unavailable
         return ''
 
     def call(self, name, a):
@@ -149,12 +187,14 @@ class Desktop:
         try:
             if name == 'desktop_type' and 'expected' in a:
                 plan['expected'] = a['expected']
+            if scroll_only:
+                baseline = self.scroll_snapshot()
             receipt = s.controls.run(plan, s.cancel, deadline)
             state, _ = outcome_for(receipt)
             if scroll_only and state == 'delivered':
                 receipt = ('Delivered scroll.' if len(actions) == 1 else
                            f'Delivered {len(actions)} scroll steps in order.')
-                receipt += self.scroll_feedback()
+                receipt += self.scroll_feedback(baseline)
             if name == 'desktop_visual_type' and receipt == chat_route.ROUTE:
                 return result('Direct chat editing is disabled. No text sent.', True)
             if (name == 'desktop_type' and 'expected' not in a

@@ -302,14 +302,23 @@ class StreamPanel:
             self.memory_button.place(x=PAD+216,y=302)
             self.render_memory()
         self.personalize.place(x=PAD,y=302)
-        self.permission=Button(p,'Allow microphone',self.ask_mic,icon='mic',tail='next')
+        self.permission=Button(p,'Allow microphone',self.ask_mic,INNER if host.WINDOWS else 234,
+                               icon='mic' if host.WINDOWS else '',tail='next')
         self.permission.place(x=PAD,y=348)
-        self.logs=Button(p,'Show logs',self.show_logs,icon='logs',tail='next')
-        self.logs.place(x=PAD,y=394)
+        self.logs=Button(p,'Show logs',self.show_logs,INNER if host.WINDOWS else 106,
+                         icon='logs' if host.WINDOWS else '',tail='next' if host.WINDOWS else '',
+                         style='row' if host.WINDOWS else 'secondary')
+        self.logs.place(x=PAD if host.WINDOWS else PAD+244,y=394 if host.WINDOWS else 348)
         self.detail_switch=Button(p,'Detailed local logs',self.toggle_detail,tail='switch')
-        self.detail_switch.place(x=PAD,y=440)
+        self.detail_switch.place(x=PAD,y=440 if host.WINDOWS else 392)
         self.logstate=label(p,'',11,MUTED,wraplength=INNER)
-        self.logstate.place(x=PAD,y=482,width=INNER,height=20)
+        self.logstate.place(x=PAD,y=482 if host.WINDOWS else 433,width=INNER,height=20)
+        if not host.WINDOWS:
+            self.mcp_switch=Button(p,'MCP · Auto-approve until quit',lambda:self.start_agent(auto=True),
+                                   height=34,tail='switch')
+            self.mcp_switch.place(x=PAD,y=453)
+            label(p,'Any app running as you can control this Mac.',11,WARN).place(
+                x=PAD,y=487,width=INNER,height=16)
         self.advanced=Button(p,'ChatGPT and local voice',self.previous,tail='next')
         self.advanced.place(x=PAD,y=503)
 
@@ -769,14 +778,16 @@ class StreamPanel:
         if page is self.home: self.hint()
         if page is self.settings:
             self.permission.effect(text='Microphone privacy settings' if host.WINDOWS else 'Microphone access enabled' if not self.permission_needed() else 'Allow microphone')
-    def start_agent(self):
-        if host.WINDOWS or self.stop or self.agent or self.typing_cancel or self.page is not self.home:return
+    def start_agent(self, *, auto=False):
+        if host.WINDOWS or self.stop or self.agent or self.typing_cancel:return
+        if self.page is not (self.settings if auto else self.home):return
         from mcp_panel import AgentPanel
         driver=self.p.mac_driver()
         if not all(driver.permissions()):
+            if auto:self.switch(self.home)
             self.notice_text('MCP needs screen access and full Mac control.',True)
             return
-        agent=AgentPanel(self,driver)
+        agent=AgentPanel(self,driver,auto=auto)
         try:
             agent.start()
         except Exception:
@@ -787,6 +798,7 @@ class StreamPanel:
             self.notice_text('Cannot open the local MCP server. Check for another session.',True)
             return
         self.agent=agent
+        self.mcp_switch.effect(on=auto)
 
     def start_sharing(self):
         if self.stop is None and self.page is self.home:

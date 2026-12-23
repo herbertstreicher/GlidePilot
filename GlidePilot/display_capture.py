@@ -39,13 +39,13 @@ class DesktopCapture:
         if not stable(self.scope,self.driver.displays()):
             raise LiveError('Display changed. Sharing ended.')
 
-    def get(self):
-        return self._capture(None)[0]
+    def get(self, *, show_cursor=True):
+        return self._capture(None, show_cursor)[0]
 
-    def get_detail(self,crop):
-        return self._capture(crop)
+    def get_detail(self,crop, *, show_cursor=True):
+        return self._capture(crop, show_cursor)
 
-    def _capture(self,crop):
+    def _capture(self,crop,show_cursor):
         import objc, Quartz as q, ScreenCaptureKit as sc
         with self.lock,objc.autorelease_pool():
             self.validate()
@@ -58,14 +58,18 @@ class DesktopCapture:
             detail_tiles=regions(self.scope,crop) if crop else {}
             configs=[]
             for did,(view,cfg) in self.streams.items():
-                if did in detail_tiles:
+                if did in detail_tiles or not show_cursor:
                     # Capture one pixel per Mac point before making the small
                     # overview. The close-up and the hit check use the same instant.
-                    _,_,width,height=detail_tiles[did]
+                    # Cursor-free comparisons must never mutate the shared config.
+                    if did in detail_tiles:
+                        _,_,width,height=detail_tiles[did]
+                    else:
+                        width,height=cfg.width(),cfg.height()
                     cfg=sc.SCStreamConfiguration.alloc().init()
                     cfg.setWidth_(int(width))
                     cfg.setHeight_(int(height))
-                    cfg.setShowsCursor_(True)
+                    cfg.setShowsCursor_(show_cursor)
                     cfg.setPixelFormat_(0x42475241)
                     configs.append(cfg)
                 sc.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_(view,cfg,callback(did))

@@ -1,4 +1,4 @@
-"""An opt-in, one-client local bridge. Only the panel can approve a connection."""
+"""One local client per bridge. Approval mode is set by the Mac panel only."""
 import fcntl
 import os
 import re
@@ -15,8 +15,9 @@ IDLE_SECONDS = 600
 
 
 class Bridge:
-    def __init__(self, factory):
+    def __init__(self, factory, *, auto_approve=False):
         self.factory = factory
+        self.auto_approve = auto_approve is True
         self.stop = threading.Event()
         self.approved = threading.Event()
         self.peer = self.controller = None
@@ -108,7 +109,12 @@ class Bridge:
                 or self.stop.is_set()):
             return
         self.label = re.sub('[^a-zA-Z0-9 ._-]', '', req['client'][:36]) or 'MCP client'
-        self.code = f'{secrets.randbelow(1000000):06d}'
+        # The listener already verified the peer UID. Never trust a client
+        # name or request argument to select the approval mode.
+        if self.auto_approve:
+            self.approved.set()
+        else:
+            self.code = f'{secrets.randbelow(1000000):06d}'
         conn.sendall(frame(self.status()))
         conn.settimeout(3)
         threading.Thread(target=self.monitor, args=(conn,), daemon=True).start()

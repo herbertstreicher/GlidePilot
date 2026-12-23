@@ -9,13 +9,11 @@ MENU = 'MCP Server'
 
 
 class AgentPanel:
-    def __init__(self, panel, driver):
+    def __init__(self, panel, driver, *, auto=False):
         self.panel = panel
-        self.messages = queue.SimpleQueue()
-        direct = panel.model_chat.get()
-        def report(key, value):
-            self.messages.put((key, value))
-        self.bridge = Bridge(lambda stop: create(driver, stop, report, direct))
+        self.driver = driver
+        self.auto = auto
+        self.bridge = self.new_bridge()
         self.review = None
         self.clip = None
         self.code = ''
@@ -44,6 +42,27 @@ class AgentPanel:
         self.disconnect = Button(p, 'Stop MCP Server', self.stop, height=46, style='stop')
         self.disconnect.place(x=PAD,y=441)
         label(p, 'Press Esc twice anywhere to stop', 12, MUTED, align='center').place(x=PAD,y=504,width=INNER)
+        if auto:
+            self.toggle = Button(p, 'MCP · Auto-approve until quit', self.stop, height=36, tail='switch')
+            self.toggle.effect(on=True)
+            self.toggle.place(x=PAD,y=58)
+            self.state.place_configure(y=104)
+            self.client.place_configure(y=138)
+            self.detail.place_configure(y=193,height=96)
+            self.waiting()
+
+    def new_bridge(self):
+        # Each reconnect gets independent cancellation, reviews and view IDs.
+        self.messages = messages = queue.SimpleQueue()
+        direct = self.panel.model_chat.get()
+        def report(key, value):
+            messages.put((key, value))
+        return Bridge(lambda stop: create(self.driver, stop, report, direct), auto_approve=self.auto)
+
+    def waiting(self):
+        self.state.configure(text='Waiting for an agent')
+        self.client.configure(text='Auto-approval is on')
+        self.detail.configure(text='Any local app running as you can connect without a code. Disconnecting leaves MCP ready for the next agent.')
 
     def start(self):
         self.bridge.start()
@@ -69,6 +88,10 @@ class AgentPanel:
             self.bridge.controller.s.recording.stop_now()
 
     def stop(self):
+        if self.auto:
+            self.auto = False
+            self.toggle.effect(on=False)
+            self.panel.mcp_switch.effect(on=False)
         self.bridge.cancel()
         self.answer(False)
         self.state.configure(text='Stopping…')
@@ -80,6 +103,19 @@ class AgentPanel:
     def poll(self):
         b = self.bridge
         if not b.thread.is_alive():
+            if self.auto:
+                self.answer(False)
+                self.clip = None
+                self.stop_clip.place_forget()
+                try:
+                    if all(self.driver.permissions()):
+                        self.bridge = self.new_bridge()
+                        self.bridge.start()
+                        self.waiting()
+                        return
+                    b.note = 'MCP stopped. Check screen and control access.'
+                except Exception:
+                    b.note = 'MCP stopped. Could not reopen the server.'
             self.stop()
             p = self.panel
             p.win.configure(menu=p.menu)
@@ -99,6 +135,8 @@ class AgentPanel:
             self.panel.restore_controls('menu')
         if not b.approved.is_set():
             return
+        if self.auto:
+            self.client.configure(text='Auto-approved · '+b.label)
         while not self.messages.empty():
             key, value = self.messages.get()
             if key == 'recording':
