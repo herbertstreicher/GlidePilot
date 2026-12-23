@@ -330,6 +330,63 @@ class Desktop(unittest.TestCase):
         self.f.d.q.CGEventCreateKeyboardEvent.side_effect = lambda _,code,down:(code,down)
         return self.enterContext(patch('visual_entry.secure_input',return_value=False))
 
+    def test_visual_type_max_length_at_observed_speed(self):
+        self.opaque_codex()
+        self.api.call('desktop_observe',{})
+        start=self.f.s.view.captured
+        clock=Mock()
+        clock.monotonic.side_effect=lambda: start+len(self.f.v.posts)/2/140
+        with patch('mcp_desktop.time',clock), patch('mac_actions.time',clock), patch('visual_entry.time',clock):
+            out=self.api.call('desktop_visual_type',dict(view=1,x=250,y=500,text='x'*4096))
+        self.assertFalse(out['isError'],str(out))
+        self.assertIn('4096 characters without Return',str(out))
+        self.assertEqual(len(self.f.v.posts),8192)
+
+    def test_visual_type_reports_partial_count_without_retry(self):
+        self.opaque_codex()
+        self.api.call('desktop_observe',{})
+        def post(_,event):
+            self.f.v.posts.append(event)
+            if len(self.f.v.posts)==2*17:self.f.s.cancel.set()
+        self.f.d.q.CGEventPost.side_effect=post
+        args=dict(view=1,x=250,y=500,text='x'*1809)
+        with patch('visual_entry.time.sleep'):
+            out=self.api.call('desktop_visual_type',args)
+        self.assertTrue(out['isError'])
+        self.assertIn('17 characters dispatched',str(out))
+        self.assertTrue(self.api.call('desktop_visual_type',args)['isError'])
+        self.assertEqual(len(self.f.v.posts),34)
+
+    def test_typing_budget_scales_only_with_input_and_is_bounded(self):
+        budget=mcp_desktop.action_seconds
+        self.assertEqual(budget('desktop_type',dict(text='a',expected='z'*4096)),12)
+        self.assertEqual(budget('desktop_click',{}),12)
+        self.assertEqual(budget('record_display',{}),39)
+        for name in ('desktop_type','desktop_visual_type'):
+            medium=budget(name,dict(text='x'*1809))
+            self.assertGreater(medium,1809/140)
+            self.assertLess(medium,budget(name,dict(text='x'*4096)))
+        actions=[dict(kind='type',text='x'*4096)]*8
+        self.assertLessEqual(budget('desktop_sequence',dict(actions=actions)),mcp_wire.RESPONSE_TIMEOUT-6)
+
+    def test_native_and_sequence_long_typing_deadlines(self):
+        self.api.call('window_list',{})
+        controls=self.f.s.controls
+        with patch.object(controls,'run',wraps=controls.run) as run:
+            text='A'*4096
+            start=time.monotonic()
+            out=self.api.call('desktop_type',dict(window='@1',text=text,expected=''))
+            self.assertFalse(out['isError'],str(out))
+            self.assertEqual(self.f.k.field['AXValue'],text)
+            self.assertGreater(run.call_args.args[2]-start,len(text)/140)
+            self.assertLess(run.call_args.args[2]-start,46)
+            self.api.call('desktop_observe',{})
+            start=time.monotonic()
+            out=self.api.call('desktop_sequence',dict(view=1,actions=[dict(kind='type',text=text)]))
+            self.assertFalse(out['isError'],str(out))
+            self.assertGreater(run.call_args.args[2]-start,len(text)/140)
+            self.assertLess(run.call_args.args[2]-start,46)
+
     def test_explicit_visual_typing_in_codex_requires_new_view(self):
         from mac_keys import CODES
         self.opaque_codex()

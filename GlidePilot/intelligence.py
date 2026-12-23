@@ -133,6 +133,12 @@ class Router:
                 and re.search(r"\b(?:it|that|those|them|continue|proceed)\b",self.tail,re.I)):
             model=ASTRA
         if HANDOFF.fullmatch(self.tail.strip().lstrip('.,!? ')):
+            # A partial "password" caption can itself select Astra. Only
+            # carry protection that existed before this report began.
+            if self.prior_protected:
+                self.desired = self.inherited
+                self.protected = True
+                return
             self.recovering = self.boosted = False
         if self.recovering and model != ASTRA:
             return
@@ -219,17 +225,14 @@ class Router:
             self.due=now
             self.poll(now)
 
-    def resolved(self, now, *, terminal=False):
-        """Release recovery pricing only on evidence or an explicit task end."""
+    def resolved(self, now):
+        """Restore the original planner and start a fresh navigation count."""
         if not self.boosted or self.frozen or self.call.stop.is_set():
             return
-        # Keep an actually multi-step job on Sol while it is unfinished.
-        model = TERRA if terminal else self.base
-        self.recovering = False
-        self.failures = 0
-        self.inherited = self.desired = model
+        self.boosted = self.recovering = False
+        self.routine_steps = self.failures = 0
+        self.inherited = self.desired = self.base
         self.due = now
-        self.boosted = model != TERRA
         self.poll(now)
 
     def recovery(self, now, reason):

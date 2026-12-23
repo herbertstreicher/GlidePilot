@@ -1,4 +1,5 @@
 """Build 71. Local model scheduling, fake transport and two synthetic displays."""
+import asyncio
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -45,7 +46,7 @@ class Routing(unittest.TestCase):
         self.r.heard(1,"'s in",1.12,False)
         self.r.poll(2)
         self.c.send.assert_not_called()
-        self.r.heard(2,'Change my password',3,False)
+        self.r.heard(2,'Investigate a crash',3,False)
         self.ack(ASTRA,3.1)
         self.r.heard(3,'The password is entered',4,False)
         self.r.poll(4.6)
@@ -53,6 +54,45 @@ class Routing(unittest.TestCase):
         self.r.heard(4,'Okay',6,False)
         self.r.poll(7)
         self.assertEqual(self.c.send.call_count,2)
+
+    def test_password_report_inherits_preexisting_protection(self):
+        for goal in ('Delete the production database.', 'Change my password'):
+            with self.subTest(goal=goal):
+                self.r=Router(self.c)
+                self.r.heard(1,goal,1,False)
+                self.ack(ASTRA,1.1)
+                self.r.heard(2,'Okay, password',2,False)
+                self.r.heard(2,"'s in.",2.1,False)
+                self.r.poll(3)
+                self.assertIsNone(self.r.pending)
+                self.r.heard(3,'Continue.',4,False)
+                self.assertTrue(self.r.protected)
+                self.assertEqual(self.r.desired,ASTRA)
+
+    def test_password_report_while_astra_update_is_in_flight(self):
+        self.r.heard(1,'Delete the production database.',1,False)
+        self.r.heard(2,"Okay, password's in.",1.2,False)
+        self.ack(ASTRA,1.3)
+        self.r.poll(2)
+        self.assertTrue(self.r.protected)
+        self.assertIsNone(self.r.pending)
+        self.c.send.assert_called_once()
+
+    def test_recovery_returns_to_sol_then_releases_after_routine_progress(self):
+        r=self.r
+        r.heard(1,'Open Notes then switch to Calendar.',1,False)
+        r.poll(1.5)
+        self.ack(SOL,1.6)
+        r.recovery(2,'unverified')
+        self.ack(ASTRA,2.1)
+        for t in (3,4):r.progress(t,click(),'delivered',True)
+        self.ack(SOL,4.1)
+        self.assertFalse(r.boosted)
+        r.progress(5,click(),'delivered',True)
+        self.assertIsNone(r.pending)
+        r.progress(6,click(),'delivered',True)
+        self.ack(TERRA,6.1)
+        self.assertEqual(self.c.send.call_count,4)
 
     def test_navigation_releases_planner_without_replaying(self):
         self.r.heard(1,'Compare the two plans',1,False)
@@ -155,6 +195,75 @@ class Replay(unittest.IsolatedAsyncioTestCase):
 
     def zoom(self,x=250):
         return step('magnify',x=x,y=500)
+
+    async def protected_task(self):
+        await self.connect()
+        self.event('session.input_transcript.delta',delta='Delete the production database.')
+        self.event('session.updated',client_event_id=self.c.router.latest,
+                   session=dict(delegation=dict(responses=dict(model=ASTRA))))
+        self.assertEqual(self.c.router.current,ASTRA)
+        self.assertTrue(self.c.router.protected)
+        self.delegate('work')
+
+    def check_blocked_route(self):
+        self.assertTrue(self.s.cancel.is_set())
+        self.assertTrue(self.s.goal.blocked)
+        self.event('session.input_transcript.delta',delta='Yes, go ahead.')
+        r=self.c.router
+        self.assertEqual((r.current,r.desired,r.protected,r.pending),(ASTRA,ASTRA,True,None))
+        self.assertEqual(sum(m['type']=='session.update' for m in self.wire()),1)
+        self.assertFalse(self.f.v.posts)
+
+    async def test_task_blocked_preserves_route_for_confirmation(self):
+        await self.protected_task()
+        self.f.send(step('task_blocked',text='Awaiting confirmation'))
+        await asyncio.gather(*self.c.work)
+        self.check_blocked_route()
+
+    async def test_unconfirmed_finish_is_still_a_blocker(self):
+        await self.protected_task()
+        self.c.pending_turn=self.s.input_turn
+        self.f.send(step('finish_task',text='Done'))
+        await asyncio.gather(*self.c.work)
+        self.check_blocked_route()
+
+    async def test_delegation_timeout_does_not_discard_recovery(self):
+        await self.connect()
+        self.event('session.input_transcript.delta',delta='Open Notes')
+        self.delegate('slow')
+        start=self.s.delegated_at
+        self.s.watch_delegation(self.c,start+9)
+        self.event('session.updated',client_event_id=self.c.router.latest,
+                   session=dict(delegation=dict(responses=dict(model=SOL))))
+        self.s.watch_delegation(self.c,start+26)
+        self.assertTrue(self.s.cancel.is_set())
+        self.assertEqual(self.c.router.desired,SOL)
+        self.assertIsNone(self.c.router.pending)
+        self.assertFalse(self.f.v.posts)
+
+    async def test_unchanged_screen_retry_limit_preserves_route(self):
+        await self.protected_task()
+        for _ in range(3):
+            self.f.send(self.zoom())
+            await asyncio.gather(*self.c.work)
+        self.assertIn('Stop polling',str(self.wire()[-2]))
+        self.check_blocked_route()
+
+    async def test_explicit_stop_releases_protected_task(self):
+        await self.protected_task()
+        self.f.send(step('stop_task'))
+        await asyncio.gather(*self.c.work)
+        self.assertFalse(self.c.router.protected)
+        self.assertEqual(self.c.router.pending[0],TERRA)
+        self.assertFalse(self.f.v.posts)
+
+    async def test_completed_task_releases_protected_route(self):
+        await self.protected_task()
+        self.f.send(step('finish_task',text='Confirmed complete'))
+        await asyncio.gather(*self.c.work)
+        self.assertFalse(self.c.router.protected)
+        self.assertEqual(self.c.router.pending[0],TERRA)
+        self.assertFalse(self.f.v.posts)
 
     async def test_partial_miss_keeps_receipt_and_no_replay(self):
         await self.connect()

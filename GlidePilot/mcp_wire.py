@@ -7,6 +7,7 @@ import stat
 
 MAX_REQUEST = 128 * 1024
 MAX_RESPONSE = 8 * 1024 * 1024
+RESPONSE_TIMEOUT = 50  # seconds, including desktop setup and the reply
 
 
 def endpoint(create=False):

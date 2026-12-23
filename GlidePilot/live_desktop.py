@@ -742,7 +742,6 @@ class DesktopSource:
                 self.gap_since=None
                 self.timed_out_turn=self.input_turn
                 self.cancel.set()
-                if getattr(c,'router',None):c.router.resolved(now,terminal=True)
                 self.log('navigation.timeout',generation=self.generation,duration_ms=int(idle*1000))
                 self.report('status','Streaming')
                 self.report('blocked','No follow-up. Check the last action before continuing. Nothing was retried.')
@@ -772,7 +771,6 @@ class DesktopSource:
             self.waiting_since=None
             self.timed_out_turn=self.input_turn
             self.cancel.set()
-            if getattr(c,'router',None):c.router.resolved(now,terminal=True)
             self.log('delegation.timeout',generation=self.generation,
                      duration_ms=int((now-self.nudged_at)*1000))
             self.report('status','Streaming')
@@ -1121,6 +1119,8 @@ class DesktopSource:
             self.pending.clear()
             self.log('session.stop',reason='cancelled_by_speech')
             return True
+        # stop_task preempts the normal action result path.
+        if getattr(c,'router',None):c.router.task_ended(time.monotonic())
         for old in list(self.pending):self.return_cancelled(old)
         self.report('status','Streaming')
         self.report('action','Task stopped.')
@@ -1537,7 +1537,9 @@ class DesktopSource:
         if outcome in ('delivered','app_active','verified') and kind!='chat_check':
             self.invalid_plans.clear()
         router=getattr(c,'router',None)
-        if router and finish:
+        # Blockers and retry limits finish the worker. The user's goal
+        # remains open for a fresh delegation after clarification.
+        if router and finish and (outcome=='completed' or reason=='stop_requested'):
             router.task_ended(time.monotonic())
         elif router and kind and outcome in ('delivered','verified','app_active','observed'):
             router.progress(time.monotonic(),args,outcome,self.progress_seq==seq)

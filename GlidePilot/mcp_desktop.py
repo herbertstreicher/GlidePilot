@@ -11,6 +11,7 @@ import window_recording
 from display_map import DesktopMap, stable
 from live_desktop import DesktopSource, outcome_for
 from mcp_tools import POINTER, check, result
+from mcp_wire import RESPONSE_TIMEOUT
 
 
 def step(kind, app='Frontmost', text='', x=0, y=0, delta=0):
@@ -25,6 +26,21 @@ def create(driver, stop, report, direct_chat):
     s.recording = window_recording.Recorder(s)
     s.prepare_desktop()
     return Desktop(s)
+
+
+def action_seconds(name, args):
+    """One budget for the whole validated call, including all typed steps."""
+    if name.startswith('record_'):
+        return 39
+    if name in ('desktop_visual_type', 'desktop_type'):
+        chars = len(args['text'])
+    elif name == 'desktop_sequence':
+        chars = sum(len(a['text']) for a in args['actions'] if a['kind'] == 'type')
+    else:
+        return 12
+    # Allow 100 chars/sec plus four seconds for focus and field checks.
+    # Leave six seconds for bridge startup and returning a partial receipt.
+    return min(RESPONSE_TIMEOUT - 6, max(12, 4 + chars / 100))
 
 
 def scroll_unchanged(before, after):
@@ -143,6 +159,7 @@ class Desktop:
 
     def call(self, name, a):
         check(name, a)
+        deadline = time.monotonic() + action_seconds(name, a)
         s = self.s
         if s.stop.is_set() or s.closed:
             return result('Stopped.', True)
@@ -191,7 +208,6 @@ class Desktop:
             plan = step(name, target)
         else:
             raise ValueError
-        deadline = time.monotonic() + (39 if name.startswith('record_') else 12)
         try:
             if name == 'desktop_type' and 'expected' in a:
                 plan['expected'] = a['expected']

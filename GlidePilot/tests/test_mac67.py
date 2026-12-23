@@ -36,7 +36,7 @@ class Routing(unittest.TestCase):
         self.ack(SOL,2.2)
         r.recovery(3,'invalid_action')
         self.assertIsNone(r.pending)
-        r.resolved(4,terminal=True)
+        r.task_ended(4)
         r.heard(2,'okay',4.1,False)
         self.ack(TERRA,4.2)
         self.assertEqual(self.c.send.call_count,2)
@@ -53,7 +53,8 @@ class Routing(unittest.TestCase):
         self.ack(ASTRA,5.1)
         r.resolved(6)
         self.ack(SOL,6.1)
-        r.resolved(7,terminal=True)
+        self.assertFalse(r.boosted)
+        r.task_ended(7)
         self.ack(TERRA,7.1)
 
     def test_completion_before_ack_complex_and_frozen(self):
@@ -64,11 +65,11 @@ class Routing(unittest.TestCase):
         self.ack(TERRA,1.5)
         r.heard(2,'diagnose the error',2,False)
         self.ack(ASTRA,2.2)
-        r.resolved(3,terminal=True)
+        r.resolved(3)
         self.assertEqual(self.c.send.call_count,3)
         r.freeze('timeout')
         r.recovery(4,'unverified')
-        r.resolved(5,terminal=True)
+        r.task_ended(5)
         self.assertEqual(self.c.send.call_count,3)
 
     def test_fragment_churn_does_not_request_sol_then_terra(self):

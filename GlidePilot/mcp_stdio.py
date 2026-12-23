@@ -10,7 +10,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_version import MAC_BUILD, VERSION
 from mcp_tools import TOOLS, check, result
-from mcp_wire import MAX_REQUEST, MAX_RESPONSE, check_peer, endpoint, frame, receive
+from mcp_wire import MAX_REQUEST, MAX_RESPONSE, RESPONSE_TIMEOUT, check_peer, endpoint, frame, receive
 
 VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 
@@ -49,7 +49,7 @@ class Adapter:
                     self.sock.settimeout(2)
                     self.sock.connect(endpoint())
                     check_peer(self.sock)
-                    self.sock.settimeout(50)
+                    self.sock.settimeout(RESPONSE_TIMEOUT)
                     self.reader = self.sock.makefile('rb')
                 sock, reader = self.sock, self.reader
             if sock is None:
